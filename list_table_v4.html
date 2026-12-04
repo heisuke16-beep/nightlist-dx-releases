@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.138">
+<meta name="app-version" content="1.1.139">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -1071,12 +1071,23 @@ body[data-tab-slide="prev"] > div:not(.hidden)[id$="-panel"] { animation: tab-sl
 .table-name-item input { flex: 1; min-width: 0; width: auto; }
 /* 新規伝票「同時に使う卓」: 卓の数が多いのでキャスト選択より小さめのボタンにする */
 .pos-nsm-castbtn.pos-nsm-tablebtn { min-width: 64px; min-height: 44px; padding: 0 10px; }
+/* 同時に使う卓も、テーブルと同じ7列のボタン並びにする */
+.pos-nsm-extratables .pos-nsm-castpick { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 6px; }
+.pos-nsm-extratables .pos-nsm-castbtn.pos-nsm-tablebtn { min-width: 0; min-height: 40px; padding: 0 2px; font-size: 13px; white-space: nowrap; overflow: hidden; }
 .pos-nsm-castbtn.pos-nsm-tablebtn:disabled { opacity: .35; cursor: default; }
 /* テーブルで選んだ主の卓。位置を詰めずに同じ場所へ点線で残す（ほかのボタンの位置を動かさないため） */
 .pos-nsm-castbtn.pos-nsm-tablebtn.is-main:disabled { opacity: .7; border-style: dashed; background: transparent; }
 .pos-nsm-extratables { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 /* 案内は必ず1行（折り返すとモーダルの高さが変わり、押す場所がずれる） */
 .pos-nsm-extrahint { height: 16px; line-height: 16px; color: #888; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 会計種別・テーブルのボタン並び（UX-003）。列数は --cols。文字は折り返さない */
+.pos-nsm-row.pos-nsm-row-grid { padding: 10px 24px 10px; }
+.pos-nsm-row.pos-nsm-row-grid .pos-nsm-rowlabel { padding-top: 12px; }
+.pos-nsm-pickwrap { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.pos-nsm-pickgrid { display: grid; grid-template-columns: repeat(var(--cols, 3), minmax(0, 1fr)); gap: 6px; min-width: 0; }
+.pos-nsm-castbtn.pos-nsm-pickbtn { min-width: 0; min-height: 40px; padding: 2px; font-size: 14px; line-height: 1.2; white-space: normal; word-break: break-all; overflow: hidden; }
+.pos-nsm-pickgrid[style*="--cols:7"] .pos-nsm-pickbtn { font-size: 13px; min-height: 44px; }
+.pos-nsm-castbtn.pos-nsm-pickbtn.is-off { opacity: .45; }
 .pos-nsm-footer {
   padding: 16px 24px 20px;
   display: flex; justify-content: center;
@@ -1289,7 +1300,8 @@ body[data-tab-slide="prev"] > div:not(.hidden)[id$="-panel"] { animation: tab-sl
 }
 .pos-floor-cast.nominated { border-color: var(--gold2); background: var(--goldglow); color: var(--gold2); font-weight: 800; }
 .pos-floor-cast.silver-nominated { border-color: #c0c6d0; background: rgba(192,198,208,.12); color: #c0c6d0; font-weight: 800; }
-.pos-floor-cast.away { opacity: .62; }
+.pos-floor-cast.away { opacity: .45; filter: saturate(.35) brightness(.8); }   /* 席を外している指名の子は暗く（UX-017） */
+button.pos-floor-cast.is-pressable { font-family: inherit; cursor: pointer; min-height: 32px; font-size: 12px; }   /* 伝票画面の札は押せる（UX-016）。タブレットで押しやすい高さ */
 .pos-floor-cast-help {
   display: inline-flex;
   align-items: center;
@@ -1843,6 +1855,13 @@ html[data-theme="champagne"] .cs-screen { --cs-bg: #fbf5e9; --cs-ink: #2a1f19; -
 .pos-drink-cast-btn.special { border-color: #6a8fc0; background: #26344e; color: #bcd2f0; }
 .pos-drink-cast-btn.none { border-style: dashed; color: #9badc8; }
 .pos-designation-target-btn { height: auto; min-height: 56px; padding: 10px 12px; line-height: 1.4; }
+/* お客様を選ぶ窓（UX-005）: 1行に入客番号と卓（大きく）、顧客名、付いているキャストを分けて並べる */
+.pos-drink-cast-grid.pos-designation-target-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.pos-designation-target-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; text-align: left; min-width: 0; }
+.pos-dtb-head { font-size: 18px; font-weight: 900; color: #f5dfa0; }
+.pos-dtb-guest { font-size: 15px; font-weight: 700; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-dtb-casts { font-size: 13px; font-weight: 600; color: #bcd2f0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pos-dtb-guest.is-empty, .pos-dtb-casts.is-empty { opacity: .5; font-weight: 400; }
 /* キャスト折半モーダル */
 .pos-cs-amount { padding: 14px 20px 0; font-size: 14px; color: #9badc8; display: flex; align-items: baseline; gap: 18px; flex-wrap: wrap; }
 .pos-cs-amount b { font-size: 20px; color: #f5dfa0; font-family: var(--font); margin-left: 6px; }
@@ -1884,6 +1903,16 @@ html[data-theme="champagne"] .cs-screen { --cs-bg: #fbf5e9; --cs-ink: #2a1f19; -
 .app-dialog-panel { width: min(520px, calc(100vw - 32px)); background: var(--sur); border-color: var(--bdr2); color: var(--tx); }
 .app-dialog-body { padding: 22px; }
 .app-dialog-message { color: var(--tx); font-size: 17px; font-weight: 700; line-height: 1.65; white-space: pre-wrap; overflow-wrap: anywhere; }
+.app-dialog-notice { margin-top: 14px; padding: 12px 14px; border: 2px solid var(--red); border-left-width: 8px; border-radius: var(--radius); background: rgba(217,93,78,.14); color: var(--tx); font-size: 16px; font-weight: 800; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+.settings-toc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 0 14px; padding: 10px 12px; background: var(--sur2, var(--sur3)); border: 1px solid var(--bdr2); border-radius: var(--radius); }
+.settings-toc-label { font-size: 12px; font-weight: 700; color: var(--tx2); margin-right: 4px; }
+.settings-toc-btn { min-height: 40px; padding: 6px 12px; background: var(--sur3); color: var(--tx); border: 1px solid var(--bdr2); border-radius: 999px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.settings-toc-btn:hover { border-color: var(--gold); }
+.settings-toc-go { background: transparent; border-style: dashed; color: var(--tx2); }
+#settings-form .settings-group-head[id], #settings-form .settings-group-head[data-anchor] { scroll-margin-top: 70px; }
+.saved-note { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); z-index: 99999; padding: 8px 18px; border-radius: 999px; background: var(--green, #2a9d5c); color: #fff; font-size: 15px; font-weight: 800; box-shadow: 0 4px 14px rgba(0,0,0,.35); opacity: 0; pointer-events: none; transition: opacity .2s; }
+.saved-note.is-on { opacity: 1; }
+.pos-co-close.pos-co-close-saved { width: auto; padding: 0 14px; font-size: 15px; font-weight: 800; white-space: nowrap; background: var(--sur3); color: var(--tx); border: 1px solid var(--bdr2); }
 .app-dialog-input { width: 100%; margin-top: 18px; padding: 12px 14px; background: var(--sur3); border: 1px solid var(--bdr2); border-radius: var(--radius); color: var(--tx); font: inherit; font-size: 17px; }
 .app-dialog-input:focus { outline: 2px solid var(--gold); border-color: var(--gold); }
 .app-dialog-actions { margin-top: 20px; }
@@ -2310,6 +2339,8 @@ tr.grp-drag-over td { box-shadow: inset 0 2px 0 var(--gold) !important; }
    横に長いリスト表では実害になるので上限を切る（2026-07-26。数字の卓=34px／「VIP A」=42px が収まる幅） */
 #list-table .table-cell select,
 #past-table .table-cell select { max-width: 64px; }
+#list-table .table-cell select.table-follow { opacity: .55; }
+#list-table .table-cell select.table-follow:hover, #list-table .table-cell select.table-follow:focus { opacity: 1; }
 
 /* 回し */
 .rot-cell { min-width: 62px; }
@@ -6257,7 +6288,7 @@ html[data-theme="night"] #summary-bar.has-pos-actions #summary-pos-actions .pos-
     color: #d7dde5;
   }
 
-  html[data-theme="champagne"] #pos-panel .pos-floor-cast.away { opacity: .72; }
+  html[data-theme="champagne"] #pos-panel .pos-floor-cast.away { opacity: .5; filter: saturate(.35) brightness(.85); }
   html[data-theme="champagne"] #pos-panel .pos-floor-cast-help {
     border: 1px solid currentColor;
     border-radius: 4px;
@@ -9760,6 +9791,13 @@ function _appDialogShowNext() {
   message.className = 'app-dialog-message';
   message.textContent = dialog.message;
   body.appendChild(message);
+  if (dialog.options.notice) {
+    const notice = document.createElement('div');
+    notice.className = 'app-dialog-notice';
+    notice.setAttribute('role', 'alert');
+    notice.textContent = String(dialog.options.notice);
+    body.appendChild(notice);
+  }
 
   let input = null;
   if (dialog.type === 'prompt') {
@@ -9805,7 +9843,8 @@ function _appDialogShowNext() {
   });
   document.addEventListener('keydown', _appDialogKeydown);
   document.body.appendChild(overlay);
-  (input || okButton).focus();
+  // focusCancel: 取り返しにくい操作では、最初に選ばれているボタンを「やめる」側にする（2026-12-04 UX-028）
+  (input || (dialog.options.focusCancel && cancelButton) || okButton).focus();
 }
 
 function _appDialogKeydown(event) {
@@ -9854,6 +9893,36 @@ function appAlert(message, opts = {}) {
 
 function appPrompt(message, defaultValue = '') {
   return _appDialogEnqueue('prompt', message, {}, defaultValue);
+}
+
+/* 入れた時点で保存される窓（キャストの個別ページ・顧客詳細）の「保存しました」。
+   入力欄を確定（change）したら、小さく出して消す。保存の仕組みは各欄の onchange のまま（ここは表示だけ。2026-12-04 UX-011）。
+   窓を作り直す欄でも消えないよう、窓の外（body 直下）に出す。 */
+/* 出すのは data-saved-note を付けた欄（onchange で実際に保存する欄）だけ。保存に失敗する欄は markSavedNoteFailed() で出さない。 */
+const _SAVED_NOTE_SCOPE = '#cast-detail-overlay [data-saved-note], #customer-detail-overlay [data-saved-note]';
+let _savedNoteFailed = false;
+function markSavedNoteFailed() { _savedNoteFailed = true; }
+let _savedNoteArmed = false;
+let _savedNoteTimer = 0;
+function showSavedNote() {
+  if (typeof document === 'undefined' || !document.body) return;
+  let el = document.getElementById('saved-note');
+  if (!el) {
+    el = document.createElement('div');
+    el.id = 'saved-note';
+    el.className = 'saved-note';
+    el.setAttribute('role', 'status');
+    document.body.appendChild(el);
+  }
+  el.textContent = '✓ 保存しました';
+  el.classList.add('is-on');
+  clearTimeout(_savedNoteTimer);
+  _savedNoteTimer = setTimeout(() => { el.classList.remove('is-on'); }, 1800);
+}
+if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+  const _inScope = ev => { const t = ev && ev.target; return !!(t && typeof t.closest === 'function' && t.closest(_SAVED_NOTE_SCOPE)); };
+  document.addEventListener('change', ev => { _savedNoteFailed = false; _savedNoteArmed = _inScope(ev); }, true);
+  document.addEventListener('change', () => { if (_savedNoteArmed) { _savedNoteArmed = false; if (!_savedNoteFailed) showSavedNote(); } });
 }
 /* ================================================================
    EMERGENCY RESET — 画面が固まって見えた時に現場が自力で戻す導線
@@ -11627,6 +11696,10 @@ function loadState() {
    - どこにも保存できないときは締めない（行は前の営業日のものとして残し、次回起動で再検出される）。
    戻り値: true = この関数が締め処理を引き受けた（呼び出し側は保存・出勤状態に触らない）。 */
 let _staleBizDayChecked = false;
+/* 未精算の伝票（組の先頭行で未精算）の数え方。日をまたぐ自動の締め・手で押す営業終了の確認で同じ判定を使う（2026-12-04 UX-028） */
+function countUnsettledSlips(rows) {
+  return (Array.isArray(rows) ? rows : []).filter(r => r && r.isFirst && !r.settled).length;
+}
 /* opts（loadState が渡す）: 設定から読み込んだ日を、閉じている間に営業日が変わったので締める時の { loadedOn: 読み込んだ時の営業日, prevLocked: その日を一覧の控えで締めたか }。
    知らせの文だけに使う（締め忘れではないので「営業終了が押されていなかった」とは言わない） */
 function checkStaleBizDay(savedKey, opts) {
@@ -11655,7 +11728,7 @@ function checkStaleBizDay(savedKey, opts) {
         try { showToast('保存先に書けないため、締めを見送りました。前の営業日のまま表示しています。オーナーへ連絡してください'); } catch (_) {}
         return;
       }
-      const unsettled = state.rows.filter(r => r && r.isFirst && !r.settled).length;
+      const unsettled = countUnsettledSlips(state.rows);
       resetDayCore();                // 19-reset.js の締め処理本体（行を空にし、前の営業日の印も外す）
       // 締めは取り消せない（取り消すと前の営業日の行が今日に戻る）。履歴を空にする
       try { undoStack.length = 0; undoLabels.length = 0; redoStack.length = 0; redoLabels.length = 0; refreshHistoryBtns(); } catch (_) {}
@@ -13244,6 +13317,7 @@ function setCastSpBack(name, value) {
   const number = Number(raw);
   if (raw && (!Number.isFinite(number) || number < 0 || (mode === 'percent' ? number > 100 : !Number.isInteger(number)))) {
     showToast(mode === 'percent' ? 'SP率は0〜100%で入力してください' : 'SP額は0円以上の整数で入力してください');
+    if (typeof markSavedNoteFailed === 'function') markSavedNoteFailed();
     renderCastDetailModal();
     return;
   }
@@ -14211,7 +14285,7 @@ function removeExtCol() {
   renderTable(); saveState();
 }
 // 卓番号は組の属性。先頭行の変更は個別化されていない行へ伝播し、undoとVIP席利用料の同期を通す
-// （2026-07-26修正の3症状を再発させない）。_indivTable の行は個別卓として独立し、
+// （2026-07-26修正の3症状を再発させない）。2行目以降の卓を変えるとその行だけ _indivTable になり、
 // 組と同じ卓を選ぶと自動で追従に戻る。
 /* vipChoice: 通常席からVIP席へ移すときの選択（'mid'=途中から移った / 'wrong'=卓を間違えていた）。選ぶ画面を出した後の再呼び出しだけが渡す */
 function updateRowTable(id, value, vipChoice) {
@@ -14220,7 +14294,9 @@ function updateRowTable(id, value, vipChoice) {
   if (!row) return;
   if (String(row.tableNum ?? '') === String(value ?? '')) return;
   const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
-  if (row.isFirst || !row._indivTable) {
+  // 組の1行目だけが組全体の卓を動かす。2行目以降は最初から卓の選択欄が出ていて（UX-046）、
+  // 変えたらその行だけが個別卓になる（組と同じ卓に戻せば追従に戻る）。
+  if (row.isFirst) {
     // キャンセル時はDOM側のselectが既に動いているので、描き直して元の卓に戻す
     if (!vipChoice && !posConfirmTableOccupied(value, row.gid)) { renderTable(); return; }
     // 通常席からVIP席へ移すときは、「途中から移った」か「卓を間違えていた」かを選ばせる（伝票設定の保存と同じ画面）。閉じたら何も変えない
@@ -14235,6 +14311,8 @@ function updateRowTable(id, value, vipChoice) {
     posVipMoveRecord(first, oldTable, vipChoice);
     syncVipFeeOrder(first);
   } else {
+    // 他の未精算の伝票がいる卓へ変えるときは、1行目と同じ相席の確認を通す。キャンセルなら描き直して元の卓に戻す（承認後は同じ行を改めて変える）
+    if (!posConfirmTableOccupied(value, row.gid, () => updateRowTable(id, value))) { renderTable(); return; }
     pushUndo();
     row.tableNum = value;
     row._indivTable = String(value ?? '') !== String(first.tableNum ?? '');
@@ -14718,10 +14796,9 @@ function renderTable() {
     });
     const hasDiffTable = !row.isFirst && grpFirstRow
       && String(row.tableNum ?? '') !== String(grpFirstRow.tableNum ?? '');
-    const showTableSel = row.isFirst || row._indivTable || hasDiffTable;
-    const tableCell = showTableSel
-      ? `<td class="table-cell"><select class="${row.tableNum ? '' : 'is-empty'}" onchange="updateRowTable('${row.id}',this.value)">${tableOptions(row.tableNum)}</select></td>`
-      : `<td class="table-cell"><span class="vline" style="cursor:pointer;color:var(--bdr3)" title="クリックで個別卓を設定" onclick="enableIndivTable('${row.id}')">│</span></td>`;
+    // 2行目以降も最初から卓の選択欄を出す（UX-046）。組に従っている行は薄く、個別の卓にした行は通常の濃さ
+    const followsGroup = !row.isFirst && !row._indivTable && !hasDiffTable;
+    const tableCell = `<td class="table-cell"><select class="${row.tableNum ? '' : 'is-empty'}${followsGroup ? ' table-follow' : ''}" onchange="updateRowTable('${row.id}',this.value)"${followsGroup ? ' title="組の卓に従っています。変えるとこの行だけ別の卓になります"' : ''}>${tableOptions(row.tableNum)}</select></td>`;
 
     let rotCells = '';
     const rotSlot = (si, tierCls) => {
@@ -15556,7 +15633,6 @@ function renderTimetable() {
   const touketsuSet     = new Set(tt.touketsu  || []);
   const plannedClockIns = tt.plannedClockIns  || {};
   const chikokuMins     = tt.chikokuMins      || {};
-  const lateStep        = normalizePayrollLateStepMin(cfg.payrollLateStepMin);
   const activeSet       = new Set(state.activeCasts);
   const allCasts        = state.allCasts;
 
@@ -15699,13 +15775,13 @@ function renderTimetable() {
     } else if (isActive) {
       btns = `
         <div class="tt-btn-group">
-          <button class="tt-action-btn gold"   onclick="ttAddChikoku('${escAttr(castName)}')">遅刻+${lateStep}</button>
+          <button class="tt-action-btn gold"   onclick="ttAddChikoku('${escAttr(castName)}')" title="押すと遅れた分数を選べます">遅刻</button>
           <button class="tt-action-btn"        onclick="ttMarkTouketsu('${escAttr(castName)}')">当欠</button>
           ${eraseBtn}
         </div>`;
     } else {
       btns = `<div class="tt-btn-group">
-        <button class="tt-action-btn gold" onclick="ttAddChikoku('${escAttr(castName)}')">遅刻 +${lateStep}</button>
+        <button class="tt-action-btn gold" onclick="ttAddChikoku('${escAttr(castName)}')" title="押すと遅れた分数を選べます">遅刻</button>
         ${chikokuMin > 0 ? `<button class="tt-action-btn" onclick="ttResetChikoku('${escAttr(castName)}')">取消</button>` : ''}
         <button class="tt-action-btn" onclick="ttMarkTouketsu('${escAttr(castName)}')">当欠</button>
         ${eraseBtn}
@@ -15784,8 +15860,54 @@ function ttSetPlannedClockIn(castName, timeStr) {
   updateStoreStatusBadge();
 }
 
-/* 遅刻 +N分（N は設定の「遅刻ボタンの刻み」payrollLateStepMin。既定30。出勤中・未出勤どちらからでも適用可能） */
+/* 遅刻ボタン。分数を選ぶ小さな窓を出す（UX-026）。選んだ分数は ttApplyChikoku が今の遅刻の記録に足す。
+   出勤時刻の手直しから遅刻を推し量ることはしない（電車の遅れ・伝えた時刻の誤りで罰金を取らない店が多いため）。 */
+function ttChikokuChoices() {
+  const step = normalizePayrollLateStepMin(cfg.payrollLateStepMin);
+  return [...new Set([10, 15, 20, 30, step])].sort((x, y) => x - y);
+}
 function ttAddChikoku(castName) {
+  const tt = loadTimetableState();
+  /* 予定出勤時刻も出勤時刻も無ければ、窓を出す前に案内する */
+  if (!(tt.plannedClockIns && tt.plannedClockIns[castName]) && !(tt.clockIns && tt.clockIns[castName])) {
+    showToast('先に予定出勤時刻をセレクトで設定してください');
+    return;
+  }
+  ttChikokuCloseUi();
+  const step = normalizePayrollLateStepMin(cfg.payrollLateStepMin);
+  const overlay = document.createElement('div');
+  overlay.id = 'tt-chikoku-picker';
+  overlay.className = 'pos-nsm-overlay';
+  overlay.setAttribute('onclick', 'if(event.target===this)ttChikokuCloseUi()');
+  const btns = ttChikokuChoices().map(m =>
+    '<button type="button" class="pos-cast-picker-option" data-chikoku-min="' + m + '" data-cast="' + escAttr(castName) + '" onclick="ttChikokuPick(this.dataset.cast,' + m + ')">'
+    + m + '分' + (m === step ? '<span style="display:block;font-size:12px;font-weight:600;opacity:.75">店の刻み</span>' : '') + '</button>').join('');
+  overlay.innerHTML = '<div class="pos-nsm pos-cast-picker" role="dialog" aria-modal="true" aria-labelledby="tt-chikoku-title">'
+    + '<div class="pos-nsm-header"><span id="tt-chikoku-title">' + escHtml(castName) + ' が何分遅れましたか？</span>'
+    + '<button type="button" class="pos-nsm-close" aria-label="キャンセル" onclick="ttChikokuCloseUi()">×</button></div>'
+    + '<div class="pos-cast-picker-body">' + btns + '</div></div>';
+  document.body.appendChild(overlay);
+  document.addEventListener('keydown', _ttChikokuKeydown, true);
+}
+function _ttChikokuKeydown(event) {
+  if (event.key !== 'Escape') return;
+  if (!document.getElementById('tt-chikoku-picker')) { ttChikokuCloseUi(); return; }
+  event.preventDefault();
+  event.stopPropagation();
+  ttChikokuCloseUi();
+}
+function ttChikokuCloseUi() {
+  document.removeEventListener('keydown', _ttChikokuKeydown, true);
+  document.getElementById('tt-chikoku-picker')?.remove();
+}
+function ttChikokuPick(castName, mins) {
+  ttChikokuCloseUi();
+  ttApplyChikoku(castName, mins);
+}
+
+/* 遅刻 +N分を記録に足す（出勤中・未出勤どちらからでも適用可能）。mins を省くと店の刻み payrollLateStepMin。
+   遅刻罰金の計算（calcLateFee 等）は触らない。取り消しは「取消」（ttResetChikoku）。 */
+function ttApplyChikoku(castName, mins) {
   const tt = loadTimetableState();
   if (!tt.plannedClockIns) tt.plannedClockIns = {};
   if (!tt.clockIns)        tt.clockIns        = {};
@@ -15805,7 +15927,8 @@ function ttAddChikoku(castName) {
   delete tt.clockIns[castName];
   state.activeCasts = state.activeCasts.filter(c => c !== castName);
 
-  const step = normalizePayrollLateStepMin(cfg.payrollLateStepMin);
+  const n = Number(mins);
+  const step = Number.isInteger(n) && n > 0 && n <= 600 ? n : normalizePayrollLateStepMin(cfg.payrollLateStepMin);
   tt.chikokuMins[castName] = (tt.chikokuMins[castName] || 0) + step;
   saveTimetableState(tt);
   saveState();
@@ -17877,6 +18000,8 @@ function _renderPosSlipEdit() {
   const editRow = state.rows.find(r => r.gid === _posSeIdx.gid && r.isFirst);
   const title   = editRow ? '伝票設定　No.' + slipNoLabel(editRow) : '伝票設定';
 
+  const tblItems = _posTableItems(tblList, _posSeIdx.tblIdx, _posSeIdx.gid);
+  const spPick = (label, grid, hint) => _posNsmPickRow(label, grid, hint);
   const sp = (key, label, val) =>
     `<div class="pos-nsm-row"><div class="pos-nsm-rowlabel">${escHtml(label)}</div>` +
     `<div class="pos-nsm-spinner">` +
@@ -17909,10 +18034,10 @@ function _renderPosSlipEdit() {
     `<div class="pos-nsm-header"><span>${escHtml(title)}</span>` +
     `<button class="pos-nsm-close" onclick="document.getElementById('pos-se-overlay').remove()">×</button></div>` +
     `<div class="pos-nsm-body">` +
-      sp('src',  '会計種別',   srcVal) +
+      spPick('会計種別', _posPickGridHtml(_posSourceItems(L.source, _posSeIdx.srcIdx), 3, "posSePick('src',")) +
       sp('cnt',  '現在の人数', cntVal + '名') +
       `<div style="padding:0 20px 12px;color:var(--tx3);font-size:12px;line-height:1.6">入店記録 ${editRow?.gcount || 1}名／退席 ${editRow ? _posDepartedCount(editRow) : 0}名。人数を減らしても記入済みのリスト・料金は残ります。増員は来客追加、退席の取消は「人数の調整」から行えます。</div>` +
-      sp('tbl',  'テーブル',   posTableDisplay(tblVal)) +
+      spPick('テーブル', _posPickGridHtml(tblItems, 7, "posSePick('tbl',"), _posTableHint(tblItems)) +
       spColor(colVal) +
       `<div class="pos-nsm-row"><div class="pos-nsm-rowlabel">顧客名</div><div style="padding-right:24px;width:100%"><button type="button" class="customer-picker-trigger customer-picker-trigger-pos" onclick="openCustomerPicker({current:_posSeIdx.guestName,onSelect:name=>{_posSeIdx.guestName=name;_renderPosSlipEdit();}})" title="顧客を選択">${escHtml(_posSeIdx.guestName || '＋ 顧客を追加')}</button></div></div>` +
       `<div class="pos-nsm-row"><div class="pos-nsm-rowlabel">初リピ</div><label class="pos-nsm-check"><input type="checkbox"${_posSeIdx.firstRepeat ? ' checked' : ''} onchange="_posSeIdx.firstRepeat=this.checked"><span>⭐ 初リピ</span></label></div>` +
@@ -17923,6 +18048,15 @@ function _renderPosSlipEdit() {
   document.body.appendChild(ov);
 }
 
+/* 伝票設定の会計種別・テーブルをボタンで選ぶ（UX-003）。自分の伝票の卓は使用中に数えない（_posTableItems の exceptGid）。 */
+function posSePick(key, index) {
+  if (!_posSeIdx) return;
+  const list = key === 'src' ? _posNsmLists().source : key === 'tbl' ? _posSeTableList() : null;
+  if (!list || !Number.isInteger(index) || index < 0 || index >= list.length) return;
+  const prop = key === 'src' ? 'srcIdx' : 'tblIdx';
+  _posSeIdx[prop] = index;
+  _renderPosSlipEdit();
+}
 function posSeStep(key, delta) {
   if (!_posSeIdx) return;
   const L = _posNsmLists();
@@ -18590,7 +18724,7 @@ function _posOrderSlipPanelCore(r) {
   const card = isSplit ? (parseInt(r.amountCard) || 0) : (feeCutCard ? rowCard(r) : totals.card);
   const cashLabel = isSplit ? '現金（分割）' : '現金合計';
   const cardLabel = isSplit ? 'カード（分割）' : (feeCutCard ? 'カード（手数料カット）' : 'カード');
-  const casts = _posFloorCastChips(r) || '<span class="pos-floor-cast">キャスト未付け</span>';
+  const casts = _posFloorCastChips(r, undefined, { pressable: true }) || '<span class="pos-floor-cast">キャスト未付け</span>';
   const castHistory = _posOrderCastHistory(r);
   return '<section class="pos-order-slip-panel">'
     + '<header class="pos-order-slip-head">'
@@ -18709,17 +18843,25 @@ function _posFloorCastChipData(row, rowFilter) {
   return chips;
 }
 
-function _posFloorCastChips(row, rowFilter) {
+/* opts.pressable: 伝票画面の左上の札。指名の対象キャストの札を押すと「指名の解除／再開」の窓が開く（UX-016 2026-12-04）。
+   卓ビューのカードは全体が1つのボタンなので、札は押せない（opts を渡さない）。 */
+function _posFloorCastChips(row, rowFilter, opts) {
   const nominatedTypes = ['honshimei', 'douban', 'modori_honshimei'];
   const silverNominatedTypes = ['jounai', 'enchoshimei', 'modori_enchoshimei'];
+  const first = row && !row.settled ? (row.isFirst ? row : state.rows.find(r => String(r.gid) === String(row.gid) && r.isFirst)) : null;
+  const candidates = (opts && opts.pressable && first && typeof _posDesignationCandidates === 'function')
+    ? _posDesignationCandidates(first).map(d => d.cast) : [];
   return _posFloorCastChipData(row, rowFilter).map(item => {
     const nominated = nominatedTypes.includes(item.type);
     const silverNominated = silverNominatedTypes.includes(item.type);
     const isDesignation = nominated || silverNominated;
-    return '<span class="pos-floor-cast' + (nominated ? ' nominated' : (silverNominated ? ' silver-nominated' : ''))
-      + (item.away ? ' away' : '') + '">'
+    const pressable = candidates.includes(item.cast);
+    return '<' + (pressable ? 'button type="button"' : 'span') + ' class="pos-floor-cast' + (nominated ? ' nominated' : (silverNominated ? ' silver-nominated' : ''))
+      + (item.away ? ' away' : '') + (pressable ? ' is-pressable' : '') + '"'
+      + (pressable ? ' data-gid="' + escAttr(String(first.gid)) + '" data-cast="' + escAttr(item.cast) + '" onclick="event.stopPropagation();posOpenDesignationModal(this.dataset.gid,this.dataset.cast)" title="押すと指名の解除・再開"' : '')
+      + '>'
       + escHtml(item.cast) + (isDesignation ? (item.away ? ' ☆' : ' ★') : '')
-      + (item.help ? '<span class="pos-floor-cast-help">H</span>' : '') + '</span>';
+      + (item.help ? '<span class="pos-floor-cast-help">H</span>' : '') + '</' + (pressable ? 'button' : 'span') + '>';
   }).join('');
 }
 
@@ -19646,6 +19788,9 @@ function _departedAdjustFree(departedCasts, delta, gcount) {
   return next;
 }
 function posOpenDepartedModal() {
+  /* opts.guestAdded: 来客追加の直後。セットは自動で入らないこと・延長料金が何名分になるかを窓の上に強調して出す（UX-015 2026-12-04。
+     セットを足すかは現場の判断なので自動では足さない）。既存テストが関数の見出しの形で切り出すため、引数は arguments で受ける。 */
+  const opts = arguments[0];
   const row = posSelectedRow();
   if (!row) return;
   const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
@@ -19684,6 +19829,12 @@ function posOpenDepartedModal() {
     + '<div class="pos-drink-pick-head"><span>👥 人数の調整</span>'
     + '<button class="pos-drink-pick-close" onclick="posDepartedClose()">×</button></div>'
     + '<div style="padding:18px 20px 16px">'
+    + (opts && opts.guestAdded
+      ? '<div id="pos-guest-added-notice" role="status" style="margin-bottom:14px;padding:14px 16px;border:2px solid var(--gold2,#d4aa50);border-radius:8px;background:var(--sur3);font-size:14px;font-weight:800;line-height:1.7">'
+        + '✔ 来客を1名追加しました<br>'
+        + '<span style="color:var(--gold2,#d4aa50)">・セット料金は自動では入りません（必要ならオーダーから追加）</span><br>'
+        + '<span style="color:var(--gold2,#d4aa50)">・次の延長から延長料金は' + _posExtSeats(row) + '名分になります</span></div>'
+      : '')
     + '<div style="display:flex;flex-direction:column;gap:12px">'
     + (desigBtns || '') + freeBtn + '</div>'
     + '<div style="margin-top:16px;padding:13px 16px;background:var(--sur3);border-radius:8px;font-size:13.5px;font-weight:700;line-height:1.5">'
@@ -19716,7 +19867,7 @@ function posAddGuest() {
   pushUndo();
   _setGroupRowCount(first, state.rows.filter(r => r.gid === first.gid).length + 1);
   syncVipFeeOrder(first);
-  saveState(); renderTable(); renderPOSPanel(); posOpenDepartedModal();
+  saveState(); renderTable(); renderPOSPanel(); posOpenDepartedModal({ guestAdded: true });
 }
 function posToggleDeparted(cast, rowId) {
   const row = posSelectedRow(); if (!row) return;
@@ -20387,9 +20538,47 @@ function posOpenNewSlipModal(tableIndex) {
   const tableList = _posNsmLists().table;
   if (Number.isInteger(tableIndex) && tableIndex >= 0 && tableIndex < tableList.length) {
     _posNsmIdx.table = tableIndex;
+  } else {
+    // 卓を指定せず開いたときは、先頭の空き卓を選んでおく。全卓が使用中なら先頭のまま（作成時に相席の確認を通る）
+    const free = tableList.findIndex(label => !posSlipsUsingTable(label, null).length);
+    if (free > 0) _posNsmIdx.table = free;
   }
   _renderPosNsm();
 }
+
+/* 会計種別・テーブルを「＜＞送り」ではなくボタン並びにする（UX-003 2026-12-04）。1回押せば決まる。
+   items: [{ label, selected, off }]。列数は固定で、数が変わっても並びは崩れない（余りは次の行へ）。
+   onPrefix は押したときの呼び出しの頭（例 "posNsmPick('table',"）。そこへ index と ")" を続ける。使用中の卓（off）は薄く表示するが押せる（相席・卓分けの運用があるため。選ぶと posConfirmTableOccupied で確認する）。 */
+/* 列数: 表示する名前の最大文字数に合わせて減らす（名前が長い店で「…」に省略されて区別できなくならないように。2026-12-04）。
+   maxCols が 7（卓）: 3文字以下=7列・5文字以下=5列・それより長い=4列。maxCols が 3（会計種別）: 8文字以下=3列・それより長い=2列。 */
+function _posPickCols(items, maxCols) {
+  const longest = items.reduce((m, it) => Math.max(m, Array.from(String(it.label)).length), 0);
+  if (maxCols >= 7) return longest <= 3 ? 7 : (longest <= 5 ? 5 : 4);
+  return longest <= 8 ? Math.min(3, maxCols) : 2;
+}
+function _posPickGridHtml(items, cols, onPrefix) {
+  cols = _posPickCols(items, cols);
+  return '<div class="pos-nsm-pickgrid" style="--cols:' + cols + '">' + items.map((it, i) =>
+    '<button type="button" class="pos-nsm-castbtn pos-nsm-pickbtn' + (it.selected ? ' selected' : '') + (it.off && !it.selected ? ' is-off' : '') + '"'
+    + ' title="' + escHtml(it.label) + '" onclick="' + onPrefix + i + ')">' + escHtml(it.label) + '</button>'
+  ).join('') + '</div>';
+}
+function _posNsmPickRow(label, gridHtml, hint) {
+  return '<div class="pos-nsm-row pos-nsm-row-pick pos-nsm-row-grid"><div class="pos-nsm-rowlabel">' + escHtml(label) + '</div>'
+    + '<div class="pos-nsm-pickwrap">' + gridHtml + (hint ? '<div class="pos-nsm-extrahint">' + escHtml(hint) + '</div>' : '') + '</div></div>';
+}
+/* 会計種別のボタン並び。6個なら3×2。 */
+function _posSourceItems(list, selectedIdx) {
+  return list.map((label, i) => ({ label: String(label), selected: i === selectedIdx, off: false }));
+}
+/* テーブルのボタン並び。使用中（未精算の伝票がある卓。exceptGid の伝票の卓は除く）は薄く表示する（押せる）。 */
+function _posTableItems(list, selectedIdx, exceptGid) {
+  return list.map((label, i) => ({
+    label: posTableDisplay(label), selected: i === selectedIdx,
+    off: posSlipsUsingTable(label, exceptGid).length > 0,
+  }));
+}
+function _posTableHint(items) { return items.some(it => it.off) ? '薄い卓は使用中（選ぶと確認します）' : ''; }
 
 function _posNsmSpinner(key, label, displayVal) {
   return `
@@ -20427,6 +20616,7 @@ function _renderPosNsm() {
   const countVal = L.count[_posNsmIdx.count];
   const tableVal = L.table[_posNsmIdx.table];
   const colorVal = L.color[_posNsmIdx.color];
+  const tableItems = _posTableItems(L.table, _posNsmIdx.table, null);
 
   const overlay = document.createElement('div');
   overlay.id = 'pos-nsm-overlay';
@@ -20438,9 +20628,9 @@ function _renderPosNsm() {
         <button class="pos-nsm-close" onclick="document.getElementById('pos-nsm-overlay').remove()">×</button>
       </div>
       <div class="pos-nsm-body">
-        ${_posNsmSpinner('source', '会計種別', srcVal)}
+        ${_posNsmPickRow('会計種別', _posPickGridHtml(_posSourceItems(L.source, _posNsmIdx.source), 3, "posNsmPick('source',"))}
         ${_posNsmSpinner('count',  '人数',     countVal + '名')}
-        ${_posNsmSpinner('table',  'テーブル', posTableDisplay(tableVal))}
+        ${_posNsmPickRow('テーブル', _posPickGridHtml(tableItems, 7, "posNsmPick('table',"), _posTableHint(tableItems))}
         ${_posNsmColorSpinner(colorVal)}
         <div class="pos-nsm-row">
           <div class="pos-nsm-rowlabel">同伴</div>
@@ -20457,7 +20647,7 @@ function _renderPosNsm() {
           </label>
         </div>
         ${_posNsmIdx.douban ? _posNsmCastPicker(L.cast) : ''}
-        ${_posNsmExtraTablePicker(L, tableVal, countVal)}
+        ${countVal >= 2 ? _posNsmExtraTablePicker(L, tableVal, countVal) : ''}
       </div>
       <div class="pos-nsm-footer">
         <button class="pos-nsm-ok" onclick="posConfirmNewSlip()">作　成</button>
@@ -20469,6 +20659,16 @@ function _renderPosNsm() {
   if (body && bodyScrollTop) body.scrollTop = bodyScrollTop;
 }
 
+/* 会計種別・テーブルをボタンで選ぶ（UX-003）。使用中の卓は押せない（ボタン側で disabled）。 */
+function posNsmPick(key, index) {
+  const list = _posNsmLists()[key];
+  if (!list || !Number.isInteger(index) || index < 0 || index >= list.length) return;
+  if (key === 'source') _posNsmIdx.sourceBeforeDouban = undefined;   // 手で選んだら、同伴を外したときの「元へ戻す」記憶は捨てる
+  if (key === 'table' && index !== _posNsmIdx.table && !posConfirmTableOccupied(list[index], null, () => posNsmPick(key, index))) return;   // 使用中の卓は相席の確認。キャンセルなら選択は変わらない
+  _posNsmIdx[key] = index;
+  if (key === 'table') _posNsmIdx.tableOkIdx = index;
+  _renderPosNsm();
+}
 function posNsmStep(key, delta) {
   const L = _posNsmLists();
   const list = L[key];
@@ -20600,6 +20800,8 @@ function posConfirmNewSlip() {
   const colorObj = L.color[_posNsmIdx.color] || POS_CARD_COLORS[0];
   const color = colorObj.hex || '#FFFFFF';
 
+  // 使用中の卓（全卓使用中で開いたときの先頭卓など、選んだときに確認していないもの）は、作成の前に相席の確認を通す
+  if (_posNsmIdx.tableOkIdx !== _posNsmIdx.table && !posConfirmTableOccupied(table, null, () => posConfirmNewSlip())) return;
   addGroup(count);
   const firsts = posFirstRows();
   const newest = firsts[firsts.length - 1];
@@ -26558,7 +26760,7 @@ function _renderReportDay() {
         <button class="pos-report-btn" style="color:#2680e8" onclick="posReportPrint(${r.gid})">🧾 伝票</button>
         ${(typeof receiptPrinterOff === 'function' && receiptPrinterOff()) ? '' : `<button class="pos-report-btn" style="color:#2a7a4a" onclick="posReportReceipt(${r.gid})">🧾 領収書</button>`}
         ${isPast || closedToday ? '' : `
-        <button class="pos-report-btn restore" onclick="posReportRestore(${r.gid})">↩ 復元</button>
+        <button class="pos-report-btn restore" onclick="posReportRestore(${r.gid})">↩ 精算取消</button>
         <button class="pos-report-btn delete" onclick="posReportDelete(${r.gid})">🗑 完全削除</button>`}
       </div>
     </div>`;
@@ -26629,7 +26831,7 @@ async function posReportRestore(gid) {
   if (!row) return;
   // 次のお客様が入っている卓の伝票は戻さない（29 posRefuseRestoreIfTableTaken）
   if (typeof posRefuseRestoreIfTableTaken === 'function' && posRefuseRestoreIfTableTaken(row)) return;
-  if (!(await appConfirm(`No.${slipNoLabel(row)} ${row.source||''} を未精算に戻しますか？\n（POSレジの伝票一覧に復元されます）`))) return;
+  if (!(await appConfirm(`No.${slipNoLabel(row)} ${row.source||''} の精算を取り消して、未精算に戻しますか？\n（POSレジの伝票一覧に戻ります）`))) return;
   if (row.amountMethod === 'urikake' && !urikakeRevokeByRowId(row.id)) {
     showToast('売掛台帳の取消に失敗しました');
     return;
@@ -26645,7 +26847,7 @@ async function posReportRestore(gid) {
   // 取消した来店を顧客の集計から外す（リスト表の取消と同じく15秒後にまとめて。39 scheduleCustomerSync）
   if (typeof scheduleCustomerSync === 'function') scheduleCustomerSync();
   else if (typeof syncCustomers === 'function') syncCustomers();
-  showToast(`No.${slipNoLabel(row)} を復元しました`);
+  showToast(`No.${slipNoLabel(row)} の精算を取り消しました（未精算に戻りました）`);
 }
 
 async function posReportDelete(gid) {
@@ -27273,7 +27475,23 @@ async function reportEndBusinessDay() {
   const question = loadedOn
     ? `表示している${md(closeKey)}の営業を終了しますか？\n・${md(closeKey)}の日次締めをロックします（未ロックの場合）\n` + backLine + whereKept
     : '営業を終了しますか？\n・日次締めをロックします（未ロックの場合）\n・本日のリスト表を空にします\n' + whereKept;
-  if (!(await appConfirm(question, { danger: true }))) return;
+  // 未精算の伝票が残っていれば、確認の窓に目立つ形で出す（締めること自体は止めない。数え方は日をまたぐ自動の締めと同じ countUnsettledSlips。2026-12-04 UX-028）
+  const unsettledRows = (Array.isArray(state.rows) ? state.rows : []).filter(r => r && r.isFirst && !r.settled);
+  const unsettledN = countUnsettledSlips(state.rows);
+  let confirmOpts = { danger: true };
+  if (unsettledN > 0) {
+    let sum = 0;
+    unsettledRows.forEach(r => { try { sum += Number(_posFloorTotal(r)) || 0; } catch (_) {} });
+    confirmOpts = {
+      danger: true,
+      notice: `未精算の卓が${unsettledN}卓（合計${sum.toLocaleString('ja-JP')}円）あります。
+このまま締めると、未精算の伝票は売上に入らずリストから消えます。`,
+      okLabel: 'このまま締める',
+      cancelLabel: '戻って精算する',
+      focusCancel: true,
+    };
+  }
+  if (!(await appConfirm(question, confirmOpts))) return;
   // 確認を出している間に営業日が変わり、自動締めが先に締めていたら、聞いた日とは違う日を締めてしまう（次の日が0円でロックされる）ので、やめる
   if (getLoadedDayKey() !== closeKey) {
     showToast(dailyCloseIsLockedForKey(closeKey)
@@ -28860,15 +29078,53 @@ function _posDesignationControlsHtml(row) {
     }).join('')
     + '<p style="margin:8px 0 0;color:var(--tx3);font-size:11px;line-height:1.6">誤操作はこの画面を閉じ、上部の ↩「元に戻す」で取り消せます。「指名を再開」は今後分だけが対象で、解除中の分は追加しません。</p></section>';
 }
+/* 伝票画面の左上のキャストの札から開く、指名の解除／再開の窓（UX-016 2026-12-04）。
+   処理は「履歴・修正」の解除・再開と同じ posSetDesignationStopped をそのまま呼ぶ（確認・取り消し・計算は共通）。
+   キャストの交代はここに入れない（交代は卓ビューのまま）。 */
+function posOpenDesignationModal(gid, cast) {
+  const first = state.rows.find(r => String(r.gid) === String(gid) && r.isFirst && !r.settled);
+  if (!first || !cast) return;
+  const d = _posDesignationCandidates(first).find(item => item.cast === cast);
+  if (!d) return;
+  const stopped = _posDesignationStop(first, cast);
+  const kind = d.role === '場内' ? '場内' : '指名';
+  const time = stopped ? new Date(stopped.stoppedAt).toLocaleTimeString('ja-JP', { hour:'2-digit', minute:'2-digit' }) : '';
+  const html = '<div class="pos-co-overlay" id="pos-designation-overlay" onclick="if(event.target===this)posCloseDesignationModal()">'
+    + '<div class="pos-drink-pick" role="dialog" aria-modal="true" style="max-width:460px;width:94%">'
+    + '<div class="pos-drink-pick-head"><span>' + escHtml(cast) + '（' + escHtml(d.role) + '）</span>'
+    + '<button type="button" class="pos-drink-pick-close" onclick="posCloseDesignationModal()" aria-label="閉じる">×</button></div>'
+    + '<div style="padding:18px 20px 16px">'
+    + '<div style="font-size:14px;font-weight:700;line-height:1.7;margin-bottom:12px">'
+    + (stopped ? escHtml(time) + ' に' + kind + 'を解除しています' : 'いま' + kind + 'が付いています') + '</div>'
+    + '<button type="button" class="pos-drink-cast-btn special" style="width:100%;height:auto;min-height:56px;padding:14px 18px;font-size:16px;font-weight:800"'
+    + ' data-gid="' + escAttr(String(first.gid)) + '" data-cast="' + escAttr(cast) + '" data-stop="' + (!stopped) + '"'
+    + ' onclick="posDesignationModalApply(this)">' + (stopped ? kind + 'を再開' : kind + 'を解除') + '</button>'
+    + '<div style="margin-top:12px;color:var(--tx3);font-size:12px;line-height:1.7">計上済みの料金・人数・つけ回しはそのままです。'
+    + (stopped ? '再開は今後の延長分だけが対象です。' : '以後の延長指名料の自動加算・試算を止めます。')
+    + '誤操作は上部の ↩「元に戻す」で取り消せます。</div>'
+    + '</div></div></div>';
+  document.getElementById('pos-designation-overlay')?.remove();
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+function posCloseDesignationModal() { document.getElementById('pos-designation-overlay')?.remove(); }
+async function posDesignationModalApply(button) {
+  const gid = button?.dataset?.gid, cast = button?.dataset?.cast, stop = button?.dataset?.stop === 'true';
+  const first = state.rows.find(r => String(r.gid) === String(gid) && r.isFirst && !r.settled);
+  posCloseDesignationModal();
+  if (!first || !cast) return false;
+  return posSetDesignationStopped(first.id, cast, stop);
+}
 async function posSetDesignationStopped(rowId, cast, stop) {
   const row = state.rows.find(r => String(r.id) === String(rowId) && r.isFirst && !r.settled);
-  if (!row || !cast || !_posDesignationCandidates(row).some(d => d.cast === cast)) return false;
+  const candidate = row && cast ? _posDesignationCandidates(row).find(d => d.cast === cast) : null;
+  if (!candidate) return false;
+  const kind = candidate.role === '場内' ? '場内' : '指名';   // 文言だけ（場内なら「場内」と出す。計算・処理は同じ）
   if (!!_posDesignationStop(row, cast) === stop) return false;
   // 確認中の別操作・精算・削除・undoで対象が変わったら、古い確認を適用しない。
   const before = JSON.stringify(state.rows.filter(r => String(r.gid) === String(row.gid)));
   const message = stop
-    ? cast + 'の指名をここで解除しますか？\n計上済みの料金は残し、以後の延長指名料の自動加算・試算を止めます。人数とつけ回しは変わりません。'
-    : cast + 'の指名を再開しますか？\n次の延長から対象に戻します。解除中の延長分を後から加算することはありません。';
+    ? cast + 'の' + kind + 'をここで解除しますか？\n計上済みの料金は残し、以後の延長指名料の自動加算・試算を止めます。人数とつけ回しは変わりません。'
+    : cast + 'の' + kind + 'を再開しますか？\n次の延長から対象に戻します。解除中の延長分を後から加算することはありません。';
   if (!(await appConfirm(message))) return false;
   if (!state.rows.includes(row) || row.settled || posSelectedRow() !== row
       || JSON.stringify(state.rows.filter(r => String(r.gid) === String(row.gid))) !== before) {
@@ -28884,7 +29140,7 @@ async function posSetDesignationStopped(rowId, cast, stop) {
     row.designationStops.push({ cast, stoppedAt:Date.now(), resumedAt:null });
   } else _posResumeDesignation(row, cast);
   saveState(); renderTable(); renderPOSPanel(); _posOeRerender();
-  showToast(cast + (stop ? 'の指名を解除しました' : 'の指名を再開しました') + '（誤操作は上部の元に戻す）');
+  showToast(cast + (stop ? 'の' + kind + 'を解除しました' : 'の' + kind + 'を再開しました') + '（誤操作は上部の元に戻す）');
   return true;
 }
 
@@ -29994,7 +30250,8 @@ function posPrintExtTrial(row, comparison) {
 /* 指名カテゴリ → リスト表のmainType */
 const _POS_DESIG_CAT_TYPE = { nominate: 'honshimei', dohan: 'douban', jonai: 'jounai' };
 
-function _posDesignationTargetLabel(row, index) {
+/* 相手ピッカーの1行ぶんの中身。入客番号・卓・顧客名・すでに付いている指名（キャスト）に分けて返す（UX-005 2026-12-04） */
+function _posDesignationTargetParts(row, index) {
   const typeLabel = {
     honshimei:'本指', douban:'同伴', jounai:'場内', enchoshimei:'延指',
     modori_honshimei:'戻本指', modori_enchoshimei:'戻延指'
@@ -30004,12 +30261,19 @@ function _posDesignationTargetLabel(row, index) {
   (row.subCasts || []).forEach(sc => {
     if (sc && sc.cast && typeLabel[sc.type]) designations.push(sc.cast + typeLabel[sc.type]);
   });
-  const parts = ['入客' + (index + 1)];
-  if (row.tableNum != null && String(row.tableNum).trim()) {
-    parts.push(posTableDisplay(posTableLabel(row.tableNum)));
-  }
-  if (String(row.guestName || '').trim()) parts.push(String(row.guestName).trim());
-  if (designations.length) parts.push('（' + designations.join('・') + '）');
+  return {
+    no: '入客' + (index + 1),
+    table: (row.tableNum != null && String(row.tableNum).trim()) ? posTableDisplay(posTableLabel(row.tableNum)) : '',
+    guest: String(row.guestName || '').trim(),
+    designations,
+  };
+}
+function _posDesignationTargetLabel(row, index) {
+  const p = _posDesignationTargetParts(row, index);
+  const parts = [p.no];
+  if (p.table) parts.push(p.table);
+  if (p.guest) parts.push(p.guest);
+  if (p.designations.length) parts.push('（' + p.designations.join('・') + '）');
   return parts.join('・');
 }
 
@@ -30039,12 +30303,23 @@ function _posPickDesignationTarget(groupRows, cast, desigType) {
     panel.appendChild(head);
 
     const grid = document.createElement('div');
-    grid.className = 'pos-drink-cast-grid';
+    grid.className = 'pos-drink-cast-grid pos-designation-target-grid';
     const buttons = groupRows.map((target, index) => {
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'pos-drink-cast-btn pos-designation-target-btn';
-      button.textContent = _posDesignationTargetLabel(target, index);
+      button.setAttribute('aria-label', _posDesignationTargetLabel(target, index));
+      // 1行目: 入客番号と卓（大きく）／2行目: 顧客名／3行目: すでに付いているキャスト
+      const parts = _posDesignationTargetParts(target, index);
+      const addLine = (cls, text) => {
+        const line = document.createElement('span');
+        line.className = cls;
+        line.textContent = text;
+        button.appendChild(line);
+      };
+      addLine('pos-dtb-head', parts.no + (parts.table ? '　' + parts.table : ''));
+      addLine('pos-dtb-guest' + (parts.guest ? '' : ' is-empty'), parts.guest || '顧客名なし');
+      addLine('pos-dtb-casts' + (parts.designations.length ? '' : ' is-empty'), parts.designations.length ? parts.designations.join('・') : '指名なし');
       button.addEventListener('click', () => finish(target));
       grid.appendChild(button);
       return button;
@@ -32063,6 +32338,15 @@ function settingsSelectCategory(cat) {
     b.classList.toggle('active', b.dataset.setcat === cat));
 }
 
+/* 設定の目次・案内から、見出しまで移る。別の区分（例: 料金・会計 → POSレジ）の見出しなら区分も切り替える（2026-12-04 UX-012）。見つからない時は何もしない */
+function settingsJumpTo(id, cat) {
+  if (cat && cat !== _settingsActiveCat) settingsSelectCategory(cat);
+  const el = document.getElementById(id) || document.querySelector('[data-anchor="' + id + '"]');
+  if (!el) return;
+  if (el.closest && el.closest('.setcat-hidden')) return;
+  try { el.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (_) { el.scrollIntoView(); }
+}
+
 function collectFeeMasterValues(rows, base = {}) {
   const sourceRows = Array.isArray(rows) ? rows : [];
   const numberOr = (value, fallback = 0) => {
@@ -32599,8 +32883,14 @@ function renderSettingsPanel() {
     renderSettingsPanel._dirtyBound = true;
     const _p = document.getElementById('settings-panel');
     if (_p) {
-      _p.addEventListener('input',  _settingsMarkDirty);
-      _p.addEventListener('change', _settingsMarkDirty);
+      // キャスト管理（名前の入力と追加・復帰・削除）は押した時点で保存される。保存バーを「保存していない変更」にしない（2026-12-04 UX-011）
+      const _markIfNeeded = ev => {
+        const t = ev && ev.target;
+        if (t && typeof t.closest === 'function' && t.closest('#castmgmt-panel')) return;
+        _settingsMarkDirty();
+      };
+      _p.addEventListener('input',  _markIfNeeded);
+      _p.addEventListener('change', _markIfNeeded);
     }
   }
   const form = document.getElementById('settings-form');
@@ -32865,7 +33155,17 @@ function renderSettingsPanel() {
     <div class="settings-section" data-setcat="fees">
       <div class="settings-section-header"><span class="settings-section-title">💴 料金設定</span></div>
       <div class="settings-section-body">
-        <div class="settings-group-head first">📋 料金マスター</div>
+        <div class="settings-toc" id="fees-toc" aria-label="この画面の目次">
+          <span class="settings-toc-label">この画面の目次</span>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-master')">📋 料金マスター</button>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-set')">🍸 セット</button>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-dohan')">💁 同伴ルール</button>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-ext')">⏱ 延長</button>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-extrule')">⏱ 延長の計算ルール</button>
+          <button type="button" class="settings-toc-btn" onclick="settingsJumpTo('fees-h-tax')">🧾 税サ・カード</button>
+          <button type="button" class="settings-toc-btn settings-toc-go" onclick="settingsJumpTo('pos-h-menuedit','pos')">🍾 ボトル・フードなどの値段は メニュー編集 へ</button>
+        </div>
+        <div class="settings-group-head first" id="fees-h-master">📋 料金マスター</div>
         <div class="settings-sub" style="margin-bottom:8px">バック標準は空欄キャストに自動適用。個別交渉は キャスト・給与 で上書き。本指名・場内・同伴・延長系のバックは指名/通常の区別なし（指名バック列のみ使用）</div>
         ${(() => {
           const CD = state.castDefaults || {};
@@ -32894,7 +33194,7 @@ function renderSettingsPanel() {
           <div class="settings-label">リスト表で選んだ指名を料金に入れない<div class="settings-sub">ONにすると、リスト表の種別やサブキャストで選んだ本指名・場内・延長指名・同伴は、伝票の料金に入りません。料金は POS の指名ボタン（本指名・場内・同伴・延指・本延）で入れた分だけになります。キャストの指名本数・バック・給与の計算は今までどおりリスト表で数えます。延長の分数は今までどおり料金に入ります。</div></div>
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="checkbox" id="cfg-listShimeiNoCharge" ${cfg.listShimeiNoCharge === true ? 'checked' : ''}> 料金に入れない</label>
         </div>
-        <div class="settings-group-head">🍸 セット</div>
+        <div class="settings-group-head" id="fees-h-set">🍸 セット</div>
         <div class="settings-row">
           <div class="settings-label">基本セット料金<div class="settings-sub">1セットの時間と料金。セット追加の初期値と終了時刻の計算に使われます</div></div>
           <input type="number" class="settings-input" id="cfg-defStay" value="${cfg.defStay}" min="10" max="120" step="10" style="width:70px"> 分
@@ -32911,7 +33211,7 @@ function renderSettingsPanel() {
             <input type="number" class="settings-input" id="cfg-earlySetPrice" value="${cfg.earlySetPrice ?? 5000}" min="0" step="500" style="width:72px"> 円
           </div>
         </div>
-        <div class="settings-group-head">💁 同伴ルール</div>
+        <div class="settings-group-head" id="fees-h-dohan">💁 同伴ルール</div>
         <div class="settings-row">
           <div class="settings-label">同伴時のセット料金<div class="settings-sub">ON: セット料金 + 同伴料 / OFF: セット0円 + 同伴料</div></div>
           <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px"><input type="checkbox" id="cfg-dohanIncludesSet" ${cfg.dohanIncludesSet ? 'checked' : ''}> セット料金も加算する</label>
@@ -32920,7 +33220,7 @@ function renderSettingsPanel() {
           <div class="settings-label">同伴セット時間<div class="settings-sub">同伴卓の終了時刻＝開始＋この分数</div></div>
           <input type="number" class="settings-input" id="cfg-dohanStay" value="${cfg.dohanStay ?? 60}" min="10" max="120" step="10"> 分
         </div>
-        <div class="settings-group-head">⏱ 延長</div>
+        <div class="settings-group-head" id="fees-h-ext">⏱ 延長</div>
         <div class="settings-row" style="align-items:flex-start;flex-direction:column;gap:8px;padding:12px 0">
           <div style="display:flex;align-items:center;justify-content:space-between;width:100%">
             <div class="settings-label" style="font-weight:700;margin-bottom:0">延長料金</div>
@@ -32998,7 +33298,7 @@ function renderSettingsPanel() {
             <div style="font-size:11px;color:var(--tx3);margin-top:6px;margin-left:26px">金額：料金マスター「延長指名」の行（延長時間ごと）</div>
           </div>
         </div>
-        <div class="settings-group-head">⏱ 延長の計算ルール</div>
+        <div class="settings-group-head" id="fees-h-extrule">⏱ 延長の計算ルール</div>
         <div class="settings-sub" style="margin-bottom:8px">延長を押したときの料金の取り方。お店によって違うので、最初に1回だけ設定すればOKです。</div>
         <div class="settings-row" style="flex-direction:column;align-items:stretch;gap:8px">
           <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px">
@@ -33021,7 +33321,7 @@ function renderSettingsPanel() {
             <div><b>同伴を本指名として延長指名料を取る</b><div style="font-size:11px;color:var(--tx3)">OFF: 同伴のお客様には延長指名料を取らない</div></div>
           </label>
         </div>
-        <div class="settings-group-head">🧾 税サ・カード</div>
+        <div class="settings-group-head" id="fees-h-tax">🧾 税サ・カード</div>
         <div class="settings-row">
           <div class="settings-label">税サービス料率<div class="settings-sub">小計に上乗せするTAX・サービス料</div></div>
           <input type="number" class="settings-input" id="cfg-taxRate" value="${cfg.taxRate ?? 20}" min="0" max="50" step="1"> %
@@ -33152,7 +33452,7 @@ function renderSettingsPanel() {
             </table>
           </div>
           <div class="settings-sub" style="margin:12px 0">単価・バック・ptは 料金・会計 → 料金マスター で設定します</div>
-          <div class="settings-group-head">🍾 メニュー編集</div>
+          <div class="settings-group-head" data-anchor="pos-h-menuedit">🍾 メニュー編集</div>
           <div class="settings-sub" style="margin-bottom:12px;line-height:1.7">
             各カテゴリのメニューを自由に編集できます。行を追加・削除したら、画面上の「保存する」を押してください。<br>
             金額はすべて小計で入力してください。<br>
@@ -35495,7 +35795,7 @@ function _payrollSettingsModalHtml() {
           <h3>遅刻罰金</h3>
           <label class="pay-settings-choice"><input type="checkbox" id="cfg-payrollLateFineEnabled"${checked('payrollLateFineEnabled')}><span>遅刻罰金を取る<small>OFFにすると、遅刻は記録・表示されますが罰金は0円になります。</small></span></label>
           <div class="pay-settings-row"><div><label for="cfg-payrollLateFineUnitMin">遅刻時間ごとの金額</label><p>例：15分なら、1〜15分で1回分。空欄・0円は既定の1,000円。日給の中で引くか、控除として引くかは「控除・記録」の「遅刻罰金の扱い」で選びます。</p></div><div class="pay-settings-inputs">${num('payrollLateFineUnitMin','遅刻罰金の分単位',15,1,60)}<span>分ごとに</span>${num('payrollLateFineAmt','遅刻罰金の金額',1000,0,null,100)}<span>円</span></div></div>
-          <div class="pay-settings-row"><div><label for="cfg-payrollLateStepMin">遅刻ボタンの刻み</label><p>出勤キャストの画面の「遅刻」ボタンを1回押したときに足す分数です。上の「○分ごとに」と同じにすると数えやすくなります。</p></div><div class="pay-settings-inputs"><select id="cfg-payrollLateStepMin" class="settings-input" aria-label="遅刻ボタンの刻み">${options([[10,'10分'],[15,'15分'],[30,'30分']], normalizePayrollLateStepMin(cfg.payrollLateStepMin))}</select></div></div>
+          <div class="pay-settings-row"><div><label for="cfg-payrollLateStepMin">遅刻ボタンの刻み</label><p>出勤キャストの画面で「遅刻」ボタンを押したときに出る分数の選択で、「店の刻み」として印が付く分数です。上の「○分ごとに」と同じにすると数えやすくなります。</p></div><div class="pay-settings-inputs"><select id="cfg-payrollLateStepMin" class="settings-input" aria-label="遅刻ボタンの刻み">${options([[10,'10分'],[15,'15分'],[30,'30分']], normalizePayrollLateStepMin(cfg.payrollLateStepMin))}</select></div></div>
           <details class="pay-settings-details"><summary>時間給の計算を確認</summary><p>時間給 ＝ 適用時給 × 計算後の勤務分 ÷ 60（1円未満は四捨五入）。個別時給が空欄なら店標準時給を使い、店標準も0円なら時間給は0円です。</p></details>
         </section>
         <section id="pay-settings-group-back" role="tabpanel" aria-labelledby="pay-settings-tab-back" data-pay-group="back" hidden>
@@ -36662,7 +36962,7 @@ function saveCustomerProfileField(name, field, value) {
   const data = loadCustomers();
   if (!data[name]) return;
   data[name][field] = ['birthMonth', 'birthDay', 'birthYear'].includes(field) ? (parseInt(value) || 0) : value;
-  saveCustomers(data);
+  if (!saveCustomers(data)) { markSavedNoteFailed(); return; }
   if (field === 'birthMonth' || field === 'birthDay') renderCustomerTable();
 }
 
@@ -36672,7 +36972,7 @@ function saveCustomerReceiptNames(name, value) {
   const receiptNames = _customerStringList(value);
   data[name].receiptNames = receiptNames;
   data[name].receiptName = receiptNames[0] || '';
-  saveCustomers(data);
+  if (!saveCustomers(data)) { markSavedNoteFailed(); return; }
   renderCustomerTable();
 }
 
@@ -36792,7 +37092,7 @@ function openCustomerDetail(name) {
   const kanaCandidates = String(cust.name2 || '').trim() ? [] : customerKanaCandidates(name);
   const html = `<div class="pos-co-overlay" id="customer-detail-overlay" onclick="if(event.target===this)this.remove()">
     <div class="pos-co-panel customer-detail-modal">
-      <div class="pos-co-header"><div class="pos-co-title">顧客詳細 — ${escHtml(name)}</div><button class="pos-co-close" onclick="document.getElementById('customer-detail-overlay').remove()">×</button></div>
+      <div class="pos-co-header"><div class="pos-co-title">顧客詳細 — ${escHtml(name)}</div><button class="pos-co-close pos-co-close-saved" title="入力は入れた時点で保存されています" onclick="document.getElementById('customer-detail-overlay').remove()">閉じる（保存済み）</button></div>
       <div class="pos-co-body">
         <div style="display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin-bottom:16px;text-align:center">
           <div><small>来店回数</small><br><b>${cust.visits || 0}回</b></div>
@@ -36804,18 +37104,18 @@ function openCustomerDetail(name) {
         </div>
         <div class="customer-detail-grid">
           <div style="grid-column:1/-1"><b>基本情報</b><small style="margin-left:10px;color:var(--tx3)">入力欄から移動すると保存されます</small></div>
-          <label class="customer-detail-field" style="grid-column:1/-1">カナ・別名<input type="text" value="${escAttr(cust.name2 || '')}" placeholder="読み方を修正できます" onchange="if(saveName2('${escAttr(name)}',this.value))renderCustomerTable()"></label>
+          <label class="customer-detail-field" style="grid-column:1/-1">カナ・別名<input type="text" value="${escAttr(cust.name2 || '')}" placeholder="読み方を修正できます" data-saved-note onchange="if(saveName2('${escAttr(name)}',this.value))renderCustomerTable()"></label>
           ${kanaCandidates.length > 1 ? `<div style="grid-column:1/-1"><small style="color:var(--tx3)">読み候補（正しい読みを選択）</small><div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:5px">${kanaCandidates.slice(0, 12).map(kana => `<button type="button" class="btn" onclick="selectCustomerKana('${escAttr(name)}','${escAttr(kana)}')">${escHtml(kana)}</button>`).join('')}</div>${kanaCandidates.length > 12 ? '<small>ほかの読みは上の欄に入力できます</small>' : ''}</div>` : ''}
-          <label class="customer-detail-field">誕生月<input type="number" min="1" max="12" value="${cust.birthMonth || ''}" onchange="saveCustomerProfileField('${escAttr(name)}','birthMonth',this.value)"></label>
-          <label class="customer-detail-field">誕生日<input type="number" min="1" max="31" value="${cust.birthDay || ''}" onchange="saveCustomerProfileField('${escAttr(name)}','birthDay',this.value)"></label>
-          <label class="customer-detail-field">誕生年（任意）${age != null ? `・${age}歳` : ''}<input type="number" min="1900" max="2100" value="${cust.birthYear || ''}" onchange="saveCustomerProfileField('${escAttr(name)}','birthYear',this.value)"></label>
-          <label class="customer-detail-field">年齢層${age != null ? `・実年齢${age}歳` : ''}<select onchange="saveCustomerProfileField('${escAttr(name)}','ageBand',this.value)">${ageBandOptions}</select></label>
-          <label class="customer-detail-field">電話<input type="tel" inputmode="tel" autocomplete="tel" value="${escAttr(cust.phone || '')}" onchange="saveCustomerProfileField('${escAttr(name)}','phone',this.value)"></label>
-          <label class="customer-detail-field">紹介者<input type="text" value="${escAttr(cust.referrer || '')}" onchange="saveCustomerProfileField('${escAttr(name)}','referrer',this.value)"></label>
-          <label class="customer-detail-field">勤務先・役職<input type="text" value="${escAttr(cust.workplace || '')}" onchange="saveCustomerProfileField('${escAttr(name)}','workplace',this.value)"></label>
-          <label class="customer-detail-field">職業<input type="text" list="customer-occupation-options" value="${escAttr(cust.occupation || '')}" onchange="saveCustomerProfileField('${escAttr(name)}','occupation',this.value)"><datalist id="customer-occupation-options">${occupationOptions}</datalist></label>
-          <label class="customer-detail-field">休日<input type="text" value="${escAttr(cust.holidays || '')}" onchange="saveCustomerProfileField('${escAttr(name)}','holidays',this.value)"></label>
-          <label class="customer-detail-field" style="grid-column:span 2">領収書宛名（1行1件・先頭が既定）<textarea rows="3" onchange="saveCustomerReceiptNames('${escAttr(name)}',this.value)">${escHtml(receiptNames.join('\n'))}</textarea></label>
+          <label class="customer-detail-field">誕生月<input type="number" min="1" max="12" value="${cust.birthMonth || ''}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','birthMonth',this.value)"></label>
+          <label class="customer-detail-field">誕生日<input type="number" min="1" max="31" value="${cust.birthDay || ''}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','birthDay',this.value)"></label>
+          <label class="customer-detail-field">誕生年（任意）${age != null ? `・${age}歳` : ''}<input type="number" min="1900" max="2100" value="${cust.birthYear || ''}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','birthYear',this.value)"></label>
+          <label class="customer-detail-field">年齢層${age != null ? `・実年齢${age}歳` : ''}<select data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','ageBand',this.value)">${ageBandOptions}</select></label>
+          <label class="customer-detail-field">電話<input type="tel" inputmode="tel" autocomplete="tel" value="${escAttr(cust.phone || '')}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','phone',this.value)"></label>
+          <label class="customer-detail-field">紹介者<input type="text" value="${escAttr(cust.referrer || '')}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','referrer',this.value)"></label>
+          <label class="customer-detail-field">勤務先・役職<input type="text" value="${escAttr(cust.workplace || '')}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','workplace',this.value)"></label>
+          <label class="customer-detail-field">職業<input type="text" list="customer-occupation-options" value="${escAttr(cust.occupation || '')}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','occupation',this.value)"><datalist id="customer-occupation-options">${occupationOptions}</datalist></label>
+          <label class="customer-detail-field">休日<input type="text" value="${escAttr(cust.holidays || '')}" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','holidays',this.value)"></label>
+          <label class="customer-detail-field" style="grid-column:span 2">領収書宛名（1行1件・先頭が既定）<textarea rows="3" data-saved-note onchange="saveCustomerReceiptNames('${escAttr(name)}',this.value)">${escHtml(receiptNames.join('\n'))}</textarea></label>
           <label class="customer-detail-field" style="grid-column:1/-1">タグ
             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;padding:7px;border:1px solid var(--bdr2);border-radius:6px;background:var(--sur3)">
               ${tagEditor}
@@ -36823,7 +37123,7 @@ function openCustomerDetail(name) {
               <button type="button" class="btn" onclick="addCustomerTag('${escAttr(name)}',document.getElementById('customer-new-tag').value)">追加</button>
             </div>
           </label>
-          <label class="customer-detail-field" style="grid-column:1/-1">メモ<textarea rows="3" onchange="saveCustomerProfileField('${escAttr(name)}','memo',this.value)">${escHtml(cust.memo || '')}</textarea></label>
+          <label class="customer-detail-field" style="grid-column:1/-1">メモ<textarea rows="3" data-saved-note onchange="saveCustomerProfileField('${escAttr(name)}','memo',this.value)">${escHtml(cust.memo || '')}</textarea></label>
         </div>
         <div class="customer-cast-section">
           <div class="customer-cast-title"><b>キャスト</b><small>直近50来店分の集計</small></div>
@@ -37157,7 +37457,7 @@ function saveName2(name, value) {
   if (!data[name]) return false;
   data[name].name2 = String(value || '').trim();
   data[name].kanaAutoDone = true; // 手で空欄にした場合も、次回表示で自動補完し直さない。
-  if (!saveCustomers(data)) { showToast('カナ・別名を保存できませんでした'); return false; }
+  if (!saveCustomers(data)) { showToast('カナ・別名を保存できませんでした'); if (typeof markSavedNoteFailed === 'function') markSavedNoteFailed(); return false; }
   return true;
 }
 
@@ -40135,7 +40435,7 @@ function openCastDetailModal(name) {
   document.getElementById('cast-detail-overlay')?.remove();
   document.body.insertAdjacentHTML('beforeend', '<div class="pos-co-overlay" id="cast-detail-overlay" onclick="if(event.target===this)closeCastDetailModal()">'
     + '<div class="pos-co-panel cast-detail-modal" style="width:min(1200px,97vw);max-height:94vh;display:flex;flex-direction:column">'
-    + '<div class="pos-co-header"><div class="pos-co-title">' + _castDetailTitleHtml(name) + '</div><button class="pos-co-close" onclick="closeCastDetailModal()">×</button></div>'
+    + '<div class="pos-co-header"><div class="pos-co-title">' + _castDetailTitleHtml(name) + '</div><button class="pos-co-close pos-co-close-saved" title="入力は入れた時点で保存されています" onclick="closeCastDetailModal()">閉じる（保存済み）</button></div>'
     + '<div id="cast-detail-body" style="overflow:auto"></div></div></div>');
   document.addEventListener('keydown', _castDetailKeydown);
   renderCastDetailModal();
@@ -40211,7 +40511,7 @@ function setCastPayrollRatioMode(mode) {
 function _castPayrollRatioPopoverHtml() {
   const mode = _castPayrollRatioMode();
   const option = (value, title, desc) => '<label class="cd-ratio-option"><input type="radio" name="cd-ratio-mode" value="' + value + '"'
-    + (mode === value ? ' checked' : '') + ' onchange="setCastPayrollRatioMode(this.value)">'
+    + (mode === value ? ' checked' : '') + ' data-saved-note onchange="setCastPayrollRatioMode(this.value)">'
     + '<span><b>' + escHtml(title) + '</b><small>' + escHtml(desc) + '</small></span></label>';
   return '<div id="cast-payroll-ratio-picker" class="cd-ratio-picker" hidden onclick="event.stopPropagation()">'
     + '<div class="cd-ratio-picker-title">個人給率の計算方式</div>'
@@ -40248,15 +40548,15 @@ function _castDetailProfileHtml(name) {
   const fieldHtml = ([f, lbl, unit]) => {
     const placeholder = (f === 'wage') ? _castDetailPlaceholder(cfg.defaultWage) : _castDetailPlaceholder(d[f]);
     return '<label class="cd-field"><span>' + escHtml(lbl) + ' <small>' + escHtml(unit) + '</small></span>'
-      + '<input type="number" class="settings-input" value="' + (p[f] ?? '') + '" placeholder="' + escHtml(placeholder) + '" onchange="setCastPay(\'' + q + '\',\'' + f + '\',this.value)"></label>';
+      + '<input type="number" class="settings-input" value="' + (p[f] ?? '') + '" placeholder="' + escHtml(placeholder) + '" data-saved-note onchange="setCastPay(\'' + q + '\',\'' + f + '\',this.value)"></label>';
   };
   return '<div class="cd-profile">'
     + '<div class="cd-profile-grid">'
-    + '<label class="cd-field"><span>番号</span><input type="number" class="settings-input" value="' + (p.no ?? '') + '" onchange="setCastNo(\'' + q + '\',this.value)"></label>'
+    + '<label class="cd-field"><span>番号</span><input type="number" class="settings-input" value="' + (p.no ?? '') + '" data-saved-note onchange="setCastNo(\'' + q + '\',this.value)"></label>'
     + castPayFields().map(fieldHtml).join('')
     + _castDetailSpBackHtml(name)
-    + '<label class="cd-field"><span>保証時給 <small>円/時</small></span><input type="number" class="settings-input" value="' + (p.guaranteeWage ?? 0) + '" min="0" step="100" onchange="setCastPay(\'' + q + '\',\'guaranteeWage\',this.value)"></label>'
-    + '<label class="cd-field cd-check"><input type="checkbox" ' + (p.slideWage ? 'checked' : '') + ' onchange="setCastSlideWage(\'' + q + '\',this.checked)"><span>スライド時給を適用</span></label>'
+    + '<label class="cd-field"><span>保証時給 <small>円/時</small></span><input type="number" class="settings-input" value="' + (p.guaranteeWage ?? 0) + '" min="0" step="100" data-saved-note onchange="setCastPay(\'' + q + '\',\'guaranteeWage\',this.value)"></label>'
+    + '<label class="cd-field cd-check"><input type="checkbox" ' + (p.slideWage ? 'checked' : '') + ' data-saved-note onchange="setCastSlideWage(\'' + q + '\',this.checked)"><span>スライド時給を適用</span></label>'
     + '</div>'
     + '<div class="cd-profile-actions">'
     + '<button class="btn" onclick="clearCastPayExceptWage(\'' + q + '\')">単価クリア（時給以外）</button>'
@@ -40272,7 +40572,7 @@ function _castDetailSpBackHtml(name) {
   const toggle = (value, label) => '<button type="button" aria-label="SPの単位: ' + label + '" aria-pressed="' + (mode === value) + '" onclick="setCastSpBackMode(\'' + q + '\',\'' + value + '\')">' + label + '</button>';
   return '<div class="cd-field cd-sp-field"><label for="cd-sp-back">SP（ボトル・ショット）</label>'
     + '<div class="cd-sp-control"><input id="cd-sp-back" type="number" class="settings-input" min="0" ' + (mode === 'percent' ? 'max="100" step="0.1"' : 'step="1"')
-    + ' value="' + (setting ? setting.value : '') + '" placeholder="空欄=店設定" aria-describedby="cd-sp-hint" onchange="setCastSpBack(\'' + q + '\',this.value)">'
+    + ' value="' + (setting ? setting.value : '') + '" placeholder="空欄=店設定" aria-describedby="cd-sp-hint" data-saved-note onchange="setCastSpBack(\'' + q + '\',this.value)">'
     + '<div class="cd-sp-unit" role="group" aria-label="SPの単位">' + toggle('percent', '%') + toggle('yen', '円') + '</div></div>'
     + '<small id="cd-sp-hint">%は小計に対する割合、円は1本あたり。空欄は店設定。次の注文から適用</small></div>';
 }
