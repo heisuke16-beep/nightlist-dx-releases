@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.139">
+<meta name="app-version" content="1.1.140">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -30908,7 +30908,8 @@ function _extComparisonCandidates(row) {
   const designated = new Set(rows.flatMap(r => _posTableDesignations(_extComparisonRow(r))).map(d => d.cast));
   const result = [];
   rows.forEach((r, index) => {
-    if (r.settled || (r.mainType && r.mainType !== 'free')) return;
+    // 出戻りフリーもフリー客として延長指名の候補にする（2026-12-05 ギャルサークル: 2名卓で1人分しか出なかった）
+    if (r.settled || _baseMainType(r.mainType) !== 'free') return;
     const floor = _posCurrentFloorCasts(r);
     const casts = [...new Set(floor.length ? floor : [r.mainCast].filter(Boolean))];
     casts.forEach(cast => {
@@ -30958,7 +30959,7 @@ function _extComparisonAmounts(sourceRow, casts) {
 function _extComparisonHasDesignation(row) {
   const departed = new Set(_posDepartedCasts(row));
   return _posTableDesignations(_extComparisonRow(row)).some(d => !departed.has(d.cast))
-    || (state.rows || []).some(r => String(r.gid) === String(row.gid) && r.mainType && r.mainType !== 'free' && !r.settled);
+    || (state.rows || []).some(r => String(r.gid) === String(row.gid) && _baseMainType(r.mainType) !== 'free' && !r.settled);
 }
 
 function _extComparisonTableHtml(row, block, comparison) {
