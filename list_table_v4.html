@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.140">
+<meta name="app-version" content="1.1.141">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -15097,6 +15097,11 @@ function _countPrintCardSlips(row) {
   return _isPrintCardMethod(row) ? rowCardCount(row) : 0;
 }
 
+/* 印刷に出す営業日。見出しの文字から、画面だけの印（［復元中］）を外す（2026-12-08 アンベリール） */
+function _printBizDateLabel() {
+  return String(document.getElementById('biz-date')?.textContent || '').replace(/\s*\[復元中\]\s*$/, '');
+}
+
 /* リスト表の印刷ページ（.print-page の並び）を container の中に作る。state.rows が空なら何も作らず false。
    doPrint（実際の印刷）と _printListDocument（印刷前の確認）の両方がこの1つの関数で作る（見たものと紙を一致させる） */
 function _printListBuildPages(container) {
@@ -15108,7 +15113,7 @@ function _printListBuildPages(container) {
   let rn = 1;
   allRows.forEach(r => { rgnMap[r.id] = rn++; });
 
-  const dateStr = document.getElementById('biz-date').textContent;
+  const dateStr = _printBizDateLabel();
 
   const pages = [];
   for (let i = 0; i < allRows.length; i += ROWS_PER_PAGE)
@@ -15374,7 +15379,7 @@ function _printListDocument() {
   let body = holder.innerHTML;
   if (!hasRows) {
     const shopTitle = (cfg.shopName || '').trim();
-    const dateStr = document.getElementById('biz-date').textContent;
+    const dateStr = _printBizDateLabel();
     body = '<div class="print-page"><div class="print-header"><div class="print-title">' + (shopTitle ? escHtml(shopTitle) + ' — ' : '') + 'リスト表</div>'
       + '<div class="print-date">' + escHtml(dateStr) + '</div></div>'
       + '<div style="padding:30mm 0;text-align:center;font-size:12pt;color:#666">入客がありません（このまま印刷すると白紙になります）</div></div>';
@@ -15386,10 +15391,9 @@ function _printListDocument() {
 
 /* 🖨 印刷（今日のリスト表）: まず確認画面を出し、「印刷する」で doPrint() に進む */
 function printListPreview() {
-  const dateEl = document.getElementById('biz-date');
   printPreviewOpen({
     title: '🖨 リスト表の確認',
-    sub: String(dateEl && dateEl.textContent || ''),
+    sub: _printBizDateLabel(),
     docHtml: _printListDocument(),
     onPrint: () => { doPrint(); return true; },
   });
@@ -20899,6 +20903,42 @@ function _extMappingRequired(row, entry, exceptSlot) {
     return sum + (record.entries || []).reduce((n, e) => n + (e.key === entry.key && e.cast === entry.cast ? e.qty : 0), 0);
   }, 0);
 }
+/* 手で入れた延指・本延のうち、自動追加が空だった前の延長の分として入れた本数（2026-12-08 アンベリール）。
+   フリーのまま延長を押してから延長指名を付けると、その延長の自動追加は空になり、ボーイが延指を手で入れる。
+   それを次の延長の分と数えていたため、次の延長で自動追加されず、毎回1本足りなくなっていた。
+   前の延長を押してから「次の延長を押すまで（押し忘れで遅れた時は前の延長の終わりまで）」の前半に手で入れたものを前の延長の分とする。
+   後半は次の延長の分（先に延指を入れてから延長を押す順）。slot は今押した延長の列。
+   前の延長1回に入る本数は、今の設定でその分数に割り当てた本数まで。時刻の記録が無い注文・延長は今までどおり数える。 */
+function _extMappingManualForEarlier(row, entry, slot) {
+  const at = Array.isArray(row.extAt) ? row.extAt : [];
+  const presses = Object.keys(row.extAutoFeeRounds || {})
+    .filter(s => parseInt(row.extensions?.[s]) && Number(at[s]) > 0)
+    .map(s => ({ slot:s, at:Number(at[s]), min:parseInt(row.extensions[s]) }))
+    .sort((a, b) => a.at - b.at);
+  const d = _posTableDesignations(row, false, cfg.listShimeiNoCharge === true).find(v => v.cast === entry.cast);
+  const role = EXT_MAPPING_ROLES.find(r => r.label === d?.role)?.key;
+  const room = new Map();
+  for (const p of presses) {
+    if (!role || p.slot === String(slot)) continue;
+    if ((row.extAutoFeeRounds[p.slot].entries || []).some(e => e.key === entry.key && e.cast === entry.cast)) continue;
+    const n = extMappingKeys(p.min, role).filter(key => key === entry.key).length;
+    if (n) room.set(p.slot, n);
+  }
+  let covered = 0;
+  for (const o of posOrders(row)) {
+    const t = Number(o.createdAt);
+    if (o.extAutoToken || !(t > 0) || !_extMappingMatches(o, entry)) continue;
+    const prev = presses.filter(p => p.at <= t).pop();
+    const next = presses.find(p => p.at > t);
+    if (!prev || !room.get(prev.slot)) continue;
+    const end = Math.min(next ? next.at : Infinity, prev.at + prev.min * 60000);
+    if (t - prev.at >= end - t) continue;
+    const take = Math.min(room.get(prev.slot), Number(o.qty) || 1);
+    room.set(prev.slot, room.get(prev.slot) - take);
+    covered += take;
+  }
+  return covered;
+}
 function _posFreezeExtFeeRounds(row, exceptSlot = -1, chargedOnly = false) {
   if (!row.extAutoFeeRounds) {
     row.extAutoFeeRounds = {};
@@ -20925,7 +20965,7 @@ async function posExtMappingAdd(row, min, slot) {
   const token = 'ext_' + Date.now() + '_' + Math.random().toString(36).slice(2);
   row.extAutoFeeRounds[slot] = { token, entries:result.entries };
   for (const entry of result.entries) {
-    const required = _extMappingRequired(row, entry);
+    const required = _extMappingRequired(row, entry) + _extMappingManualForEarlier(row, entry, slot);
     const current = posOrders(row).filter(o => _extMappingMatches(o, entry)).reduce((sum, o) => sum + (Number(o.qty) || 1), 0);
     for (let count = current; count < required; count++) {
       await posAddItem(entry.name, entry.amount, entry.key, undefined, { noDesignation:true, noUndo:true, extAutoToken:token });
@@ -26729,7 +26769,9 @@ function _reportReadonlyListHtml(src) {
     ? '<button type="button" class="btn" onclick="showTab(\'list\')">営業中のリストを開く</button>'
     : (snap ? `<button type="button" class="btn" onclick="openReportListEditor('${_reportReadonlyText(src.dayKey)}')">この日のリストを編集</button>` : '<span class="report-list-mode">左の「＋ 過去の日を入力する」から作成してください</span>');
   const closedNote = !live && snap && _reportClosedTodaySnap()?.dayKey === src.dayKey ? '<p class="report-list-mode">リストを変更しても日次締めの確定値は自動更新されません</p>' : '';
-  return `<section id="report-day-list" class="agg-box report-day-list"><div class="agg-box-head"><h3>その日のリスト</h3><span class="report-list-mode">読み取り専用</span>${action}</div>${closedNote}<div class="report-list-scroll"><table class="report-list-table"><thead>${groupHead}${headRow}</thead><tbody>${body}</tbody></table></div></section>`;
+  // 🖨 印刷（2026-12-08 オーナー指示）。営業中の今日・営業終了した今日・過去の日のどれでも、この表の日のリスト表を印刷する
+  const printBtn = `<button type="button" class="btn" style="margin-left:auto" onclick="printReportDayList('${_reportReadonlyText(src.dayKey)}')">🖨 印刷</button>`;
+  return `<section id="report-day-list" class="agg-box report-day-list"><div class="agg-box-head"><h3>その日のリスト</h3><span class="report-list-mode">読み取り専用</span>${printBtn}${action}</div>${closedNote}<div class="report-list-scroll"><table class="report-list-table"><thead>${groupHead}${headRow}</thead><tbody>${body}</tbody></table></div></section>`;
 }
 
 /* 日報：本日（または選択した過去営業日）の精算済み伝票の詳細 + 集計ダッシュボード */
@@ -27562,6 +27604,16 @@ async function reportReopenBusinessDay() {
   if (!(await appConfirm('営業終了を取り消しますか？\n・日次締めのロックを解除します\n・リスト表を営業終了時点の状態に復元します\n（現在のリスト表の内容は置き換わります）', { danger: true }))) return;
   dailyCloseUnlockNow();
   applySnapshot(snap);
+  // 取り消しは ↩ で戻さない。↩ はリストだけ空に戻し、日次締めのロックは外れたまま残るので、
+  // もう一度営業終了を押すと日次締めが0円でロックされていた（2026-12-08 監査）。営業終了したい時は営業終了を押し直す。締めと同じく履歴を空にする
+  try { undoStack.length = 0; undoLabels.length = 0; redoStack.length = 0; redoLabels.length = 0; refreshHistoryBtns(); } catch (_) {}
+  // 今日の分を戻した時は、ふだんの営業中と同じ扱いにする。applySnapshot は過去の日の復元と同じ印を立てるので、
+  // 見出しとリスト表の印刷に［復元中］が出ていた（2026-12-08 アンベリール）。設定から読み込んだ過去の日を取り消した時は印を残す
+  if (snap.dayKey === getBizDayKey()) {
+    state._restoredFromKey = null; state._loadedPastOn = null;
+    saveState();
+    try { updateClock(); } catch (_) {}
+  }
   showToast('↩ 営業終了を取り消しました');
 }
 
@@ -32144,17 +32196,18 @@ function closePastEditor(afterSave) {
 }
 
 /* pastStateを一時的にstateにスワップして fn を実行する（既存の印刷処理を流用するため）。
+   listState・dayKey を渡すと、pastState の代わりにそのリストで行う（集計の「その日のリスト」の印刷）。
    fn で例外が起きてもstateとbiz-date表示を必ず元に戻す（途中失敗で今日のデータが過去データに置換されるのを防ぐ）。
    戻り値は fn の戻り値。例外のときは undefined（トーストで知らせる） */
-function _pastWithSwappedState(fn) {
+function _pastWithSwappedState(fn, listState = pastState, dayKey = pastDayKey) {
   const savedState = JSON.parse(JSON.stringify(state));
   const bizDateEl = document.getElementById('biz-date');
   const savedBizDateText = bizDateEl?.textContent || '';
   try {
-    if (bizDateEl) bizDateEl.textContent = bizKeyToLabel(pastDayKey);
+    if (bizDateEl) bizDateEl.textContent = bizKeyToLabel(dayKey);
     // state.rows などを past側の値で上書き
     Object.keys(state).forEach(k => { delete state[k]; });
-    Object.assign(state, pastState);
+    Object.assign(state, listState);
     return fn();
   } catch(e) {
     console.error('[NightList] doPastPrint failed:', e);
@@ -32181,6 +32234,28 @@ function doPastPrint() {
       if (!pastState || pastDayKey !== dayKey) { showToast('過去日のリストが閉じられたため印刷できません'); return false; }
       return _pastWithSwappedState(() => { doPrint(); return true; }) === true;
     },
+  });
+}
+/* 🖨 集計の「その日のリスト」の印刷（2026-12-08 オーナー指示）。営業中の今日は、リストの画面の 🖨 印刷と同じ。
+   営業終了した今日・過去の日は、集計で見ている表と同じ行（_reportDaySource）を、過去の日の印刷と同じやり方で印刷する。
+   確認画面に見せた中身と同じ物を印刷する（押した時の行を写しておき、「印刷する」でも同じ写しを使う） */
+function printReportDayList(dayKey) {
+  if (dayKey === getLoadedDayKey() && !_reportClosedTodaySnap()) { printListPreview(); return; }
+  const src = _reportDaySource(dayKey);
+  const rows = JSON.parse(JSON.stringify(Array.isArray(src.rows) ? src.rows : []));
+  if (!rows.length) { showToast('この営業日のリストはありません'); return; }
+  const rotCols = Math.max(Number(src.rotCols) || 0, ...rows.map(r => Array.isArray(r.rotations) ? r.rotations.length : 0), ...rows.map(r => Array.isArray(r.rotations2) ? r.rotations2.length : 0), 1);
+  const extCols = Math.max(Number(src.extCols) || 0, ...rows.map(r => Array.isArray(r.extensions) ? r.extensions.length : 0), 1);
+  rows.forEach(r => normalizeRow(r, { rotCols, extCols }));
+  const listState = { rows, nextGid: 1, nextGuest: 1, rotCols, extCols,
+    allCasts: JSON.parse(JSON.stringify(state.allCasts || [])), activeCasts: JSON.parse(JSON.stringify(src.activeCasts || [])) };
+  const docHtml = _pastWithSwappedState(() => _printListDocument(), listState, dayKey);
+  if (!docHtml) return;
+  printPreviewOpen({
+    title: '🖨 リスト表の確認',
+    sub: bizKeyToLabel(dayKey),
+    docHtml,
+    onPrint: () => _pastWithSwappedState(() => { doPrint(); return true; }, listState, dayKey) === true,
   });
 }
 async function deletePastDay(dayKey) {
@@ -38310,7 +38385,7 @@ function printTimetable() {
   const plannedClockIns = tt.plannedClockIns || {};
   const doubanSet       = new Set(tt.douban  || []);
   const activeSet       = new Set(state.activeCasts);
-  const dateStr         = document.getElementById('biz-date').textContent;
+  const dateStr         = _printBizDateLabel();
 
   const container = document.getElementById('tt-print-pages');
   container.innerHTML = '';
