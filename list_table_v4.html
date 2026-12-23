@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.144">
+<meta name="app-version" content="1.1.145">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -7330,7 +7330,8 @@ const Persist = {
       // 旧版がthemeだけをJSON化せず保存していたため、既知の旧4値に限って読み取り互換を保つ。
       const parsed = name === 'theme' && ['night', 'light', 'summer', 'aurum'].includes(raw)
         ? raw
-        : JSON.parse(raw || 'null');
+        // 過去の営業日のファイルがあるのに中身が空（0バイト）なのは壊れている。無い扱いにして上書きしない（ファイルが無い時は raw が null）
+        : JSON.parse(name === 'backups' && raw === '' ? raw : raw || 'null');
       this.failedReads.delete(name);
       this._failedRaw.delete(name);
       return parsed;
@@ -10284,7 +10285,6 @@ const CFG_DEFAULTS = {
   extAutoShimeiFee:    false, // 延長◯分を押したとき、卓の指名キャストぶんの延長指名料（本指名延長/延長指名）を自動追加する（false=手入力・既定）
   extAutoShimeiMapping: null, // 分数→指名種別→項目キー配列。nullは従来の同分数対応。
   extBasePerSeat:      true,  // 延長基本料を席数ぶん取る（false=卓単位・延長1回ぶん）
-  extFeePerSeat:       false, // 延長指名料を席数ぶん取る（false=延長1回ぶん＝指名1人につき1回）
   doubanAsHonshimeiExt: true, // 同伴を本指名扱いで延長指名料を取る（false=同伴は延長指名料なし）
   modoriHonshimeiAgg: 'honen', // 出戻り本指の集計扱い: 'honen'=延長扱い(本延+1・既定) | 'honshimei'=本指名扱い(本指+1) | 'none'=カウントしない
   modoriEnchoshimeiAgg: 'enchoshimei40', // 出戻り延指（元:場内/延長指名）の集計扱い: 'enchoshimei40'=延指40+1(既定) | 'jounai'=場内+1 | 'none'=カウントしない
@@ -10957,7 +10957,6 @@ let _lastBizDayKey = null;
 let _autoCloseRetryAt = 0;
 const AUTO_CLOSE_RETRY_MS = 10 * 60 * 1000;
 let _closeWarnedForKey = null;
-let _closeExtendedForKey = null;
 
 function hasAutoCloseWarnData() {
   return Array.isArray(state.rows) && state.rows.some(row => row && (
@@ -10974,7 +10973,7 @@ function hasAutoCloseWarnData() {
    ここに素朴な同名関数を再定義すると結合ビルドで後勝ちし、深夜0時以降の全時刻判定が壊れる。 */
 
 function showAutoCloseWarnDialog(curKey) {
-  const message = 'まもなく（約1時間後）営業日が切り替わり、本日分のリストは自動でリセットされます。\n\nまだ営業中の場合は、今日だけ営業時間を延長できます。';
+  const message = 'まもなく（約1時間後）営業日が切り替わり、本日分のリストは自動でリセットされます。\n\nまだ営業中の場合は、今日だけ切り替えを4時間のばせます。';
   // document/document.bodyが無い実行環境向けの防御ガード。checkAutoCloseWarn() は
   // setInterval経由（起動から1秒以降）でしか呼ばれず、ブラウザ実行時はdocument.bodyが
   // 必ず存在するため実質到達しない（2026-08-17 ネイティブダイアログ廃止に伴い、旧フォールバック分岐は削除）。
@@ -11007,9 +11006,15 @@ function showAutoCloseWarnDialog(curKey) {
 
   const close = () => overlay.remove();
   extendBtn.addEventListener('click', () => {
-    _closeExtendedForKey = curKey;
     close();
-    try { showToast('本日は自動リセットを保留しました（翌営業日から通常どおり）'); } catch (_) {}
+    // 窓を出したまま切り替えの時刻を過ぎた時は、もう締まっているので延長しない（締めた日に戻してしまう）
+    if (getBizDayKey() !== curKey) {
+      try { showToast('切り替えの時刻を過ぎたため、のばせませんでした'); } catch (_) {}
+      return;
+    }
+    startBizExtension();
+    saveState();
+    try { showToast('切り替えを4時間のばしました。終わったら「営業終了」を押してください', 6000); } catch (_) {}
   });
   keepBtn.addEventListener('click', close);
 
@@ -11030,7 +11035,7 @@ function checkAutoCloseWarn() {
   const nowMin = getRealNowMin();
   if (nowMin < warnStartMin || nowMin >= boundaryMin) return;
   if (_closeWarnedForKey === curKey) return;
-  if (_closeExtendedForKey === curKey) return;
+  if (activeBizExtension()) return;   // 延長済み（開き直した後も聞き直さない）
   if (!hasAutoCloseWarnData()) return;
   _closeWarnedForKey = curKey;
   showAutoCloseWarnDialog(curKey);
@@ -11038,9 +11043,11 @@ function checkAutoCloseWarn() {
 function checkAutoCloseDay() {
   // dev時刻オーバーライド中・デモモード中は誤発火を避けるため自動締めしない
   if (_devNowMin !== null || _demoMode) return;
-  const curKey = getBizDayKey();
+  let curKey = getBizDayKey();
   // 初回は現在の営業日キーで初期化するだけ（締めない）
   if (_lastBizDayKey === null) { _lastBizDayKey = curKey; return; }
+  // 「今日だけ延長」の間に営業終了していれば、期限を待たずに切り替える（残すと次の夜の伝票と出勤予定が前の日に入る）
+  if (endBizExtensionAfterClose()) curKey = getBizDayKey();
   if (curKey === _lastBizDayKey) return;
   // 見送り中に、ボーイが前日の行を手で消して空になった。守る物が無いので、リストを空にする処理・出勤のリセット・トーストはしない
   // （すでに始まっている今日の出勤を消さない）。営業日の印を進め、前の営業日の扱い（[復元中]）を外すだけにする。
@@ -11055,12 +11062,6 @@ function checkAutoCloseDay() {
   }
   if (Date.now() < _autoCloseRetryAt) return;   // 保存できず見送り中。次の試し直しまで待つ
   const prevKey = _lastBizDayKey;
-  if (_closeExtendedForKey === prevKey) {
-    _lastBizDayKey = curKey;
-    if (_closeWarnedForKey === prevKey) _closeWarnedForKey = null;
-    _closeExtendedForKey = null;
-    return;
-  }
   // 安全策：締める前の状態を日次締めに凍結し、「締める前の営業日キー」でバックアップしてから締める。
   // → 未精算客が残っていても ♻️復元 / 過去リストから戻せる。
   // 過去の営業日（backups）に保存できなければ「消えた営業日の控え」へ。どちらにも残せないなら、リストを空にせず黙って見送る
@@ -11073,7 +11074,7 @@ function checkAutoCloseDay() {
   const lockedBefore = dailyCloseIsLockedForKey(rowsKey);
   try { dailyCloseLockForKey(rowsKey); } catch (_) {}
   let saved = false;
-  try { saved = saveDayForClose(rowsKey); } catch (_) {}
+  try { saved = saveDayForClose(rowsKey, !lockedBefore); } catch (_) {}
   if (!saved) {
     _autoCloseRetryAt = Date.now() + AUTO_CLOSE_RETRY_MS;
     // 見送った時は、この処理で掛けた日次締めのロックを外す（前から掛かっていた時は残す）。掛けたキーで外す。
@@ -11318,6 +11319,8 @@ function autoSave() {
   const backups = loadBackups();
   const before = backups.slice();   // 書き換える前の控え。退避の判定に使い、読み直さない
   const existing = backups.findIndex(b => b.dayKey === dayKey);
+  // 締めた分が1行も残っていない中身では、締めた日の控えを上書きしない（行は listState に残る）
+  if (existing >= 0 && _wouldDropClosedRows(dayKey, backups[existing])) { _notifyClosedSaveSkipped(); return; }
   if (existing >= 0) {
     backups[existing] = snap;
   } else {
@@ -11359,17 +11362,66 @@ function saveState() {
     // 設定から過去の日を読み込んだ時の、本当の営業日（読み込み中だけ）。起動時に、同じ営業日なら読み込んだまま開き、
     // 変わっていれば読み込んだ日を締める（loadState）。印の _restoredFromKey は締め忘れの見送りでも立つので、それと見分ける（2026-11-05）
     _loadedPastOn: state._loadedPastOn || null,
+    bizExtension: activeBizExtension(),   // 「今日だけ延長」は、閉じて開き直しても続ける
   });
   _unsavedChanges = true; // localStorageには保存済みだがbackupにはまだ
 }
 const BACKUP_KEY = 'nightlist__backups_v2';
 const BACKUP_MAX = 365; // 約1年分
 
-/* 営業日キーを返す: 20:00〜翌5:59 → "YYYYMMDD"（前日日付） */
+/* 営業日キーを返す: 20:00〜翌5:59 → "YYYYMMDD"（前日日付）
+   引数なしの時、「今日だけ延長」の期限内は、延長した営業日のキーを返す（2026-12-24 J-100）。日付を渡した時は時計のとおり */
 function getBizDayKey(date) {
-  const d = date ? new Date(date) : new Date();
+  if (!date) {
+    const ext = activeBizExtension();
+    if (ext) return ext.key;
+  }
+  return _clockBizDayKey(date ? new Date(date) : new Date());
+}
+function _clockBizDayKey(d) {
   if (d.getHours() < getBizDayBoundaryHour()) d.setDate(d.getDate() - 1);
+  return _dateKey(d);
+}
+function _dateKey(d) {
   return `${d.getFullYear()}${String(d.getMonth()+1).padStart(2,'0')}${String(d.getDate()).padStart(2,'0')}`;
+}
+
+/* 「今日だけ延長」: { key: 延長した営業日, until: 期限(ms) }。期限は押した日の境い目の時刻＋4時間。
+   state には入れない（控え・過去の日の読み込み・JSON で別の日や別の店のデータへ移らないように）。保存は listState だけ。
+   var: 05-clock.js が読み込み中に getBizDayKey を呼ぶため、この行より前でも参照できるようにする */
+var _bizExtension;
+function activeBizExtension() {
+  const ext = _bizExtension;
+  if (!ext) return null;
+  const now = new Date();
+  if (now.getTime() >= ext.until) return null;
+  const day = key => Date.UTC(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8));
+  const passed = (day(_clockBizDayKey(now)) - day(ext.key)) / 86400000;
+  return passed === 0 || passed === 1 ? ext : null;   // 時計の営業日が2日以上進んだ・戻った時は使わない
+}
+function startBizExtension() {
+  const now = new Date();
+  const until = new Date();
+  until.setHours(getBizDayBoundaryHour() + 4, 0, 0, 0);
+  _bizExtension = { key: _clockBizDayKey(now), until: until.getTime() };
+}
+/* 営業終了したら延長は早めに終える（2026-12-24 監査）。本来の境い目を過ぎ、行が空で、日次締めのロックから30分以上たった時。
+   30分は、押し間違えた営業終了を取り消すための余裕。未ロック（伝票を消しただけ）と、過去の日を読み込んでいる最中は終えない（期限に任せる）。終えた時は true（呼び出し側がふだんの営業日の切り替えをする） */
+const BIZ_EXTENSION_CLOSE_GRACE_MS = 30 * 60 * 1000;
+function endBizExtensionAfterClose() {
+  const ext = activeBizExtension();
+  if (!ext || state._restoredFromKey || (state.rows || []).length !== 0 || _clockBizDayKey(new Date()) === ext.key) return false;
+  const closedAt = _dailyCloseNormalizeFrozen((loadDailyClose()[ext.key] || {}).frozen).closedAt;
+  if (!(closedAt > 0) || Date.now() - closedAt < BIZ_EXTENSION_CLOSE_GRACE_MS) return false;
+  _bizExtension = null;
+  return true;
+}
+/* 保存してあった延長の印。壊れた値・期限が延長した日の翌日でない物は使わない */
+function _readBizExtension(raw) {
+  if (!raw || typeof raw.key !== 'string' || !/^\d{8}$/.test(raw.key) || !Number.isFinite(raw.until)) return null;
+  const prevDay = new Date(raw.until);
+  prevDay.setDate(prevDay.getDate() - 1);
+  return _dateKey(prevDay) === raw.key ? { key: raw.key, until: raw.until } : null;
 }
 
 /* 現在ロード中データの営業日キー（単一ソース）。
@@ -11473,6 +11525,9 @@ function saveDeletedSlips(value) {
   return ok;
 }
 
+/* 中身が保存された時の印（重複退避の見分け用）。控えから戻して付け直しただけの保存時刻は、戻す前の時刻とみなす */
+function _snapContentStamp(s) { return s.restoredFrom && s.restoredFrom.at === s.savedAtIso ? s.restoredFrom.savedAt : s.savedAt; }
+
 /* 旧バックアップ群と新バックアップ群を比較し、入客数が減る(=削除/空上書き)
    営業日の「旧スナップ」を復旧アーカイブへ退避する。中身(rows)が無い日は対象外。 */
 function _archiveLostSnaps(oldArr, newArr) {
@@ -11494,7 +11549,7 @@ function _archiveLostSnaps(oldArr, newArr) {
     // 同じ日・同じ入客数・同じ保存時刻の重複退避は避ける
     const dup = rec.some(r => r.dayKey === a.dayKey
       && (r.rows || []).length === (a.rows || []).length
-      && r.savedAt === a.savedAt);
+      && _snapContentStamp(r) === _snapContentStamp(a));
     if (!dup) rec.unshift(a);
   }
   while (rec.length > RECOVERY_MAX) rec.pop();
@@ -11521,6 +11576,14 @@ async function manualSave() {
 
   const backups = loadBackups();
   const existing = backups.findIndex(b => b.dayKey === dayKey);
+  // 行が空の手動保存は、中身のある控えを上書きしない（営業終了の後の Ctrl+S で締めた分が消え、取り消し→営業終了が0円になる）
+  if (state.rows.length === 0 && existing >= 0 && (backups[existing].rows || []).length > 0) {
+    if (typeof showToast === 'function') showToast(dailyCloseIsLockedForKey(dayKey)
+      ? '今日は営業終了で締めているため、保存は変えていません（保存済みです）'
+      : 'リストが空のため、保存は変えていません（前に保存した分を残しています）');
+    return;
+  }
+  if (existing >= 0 && _wouldDropClosedRows(dayKey, backups[existing])) { _notifyClosedSaveSkipped(); return; }
   if (existing >= 0) {
     backups[existing] = snap; // 同営業日は上書き
   } else {
@@ -11569,14 +11632,33 @@ function _daySnapFromState(dayKey) {
   };
 }
 
+/* 締めた日の控えの最後の守り（2026-12-24 J-191）。その日がロック中で、控えに生きている行（後から削除した伝票を除く。
+   開き直しと同じ _closedRowsToRestore）があり、今の行にその行が1つも無い時は true。このまま上書きすると締めた伝票が控えから消える。設定から過去の日を読み込んで直している最中は、入れ直しを妨げない */
+function _wouldDropClosedRows(dayKey, prev) {
+  const prevRows = _closedRowsToRestore(dayKey, prev);
+  if (!prevRows.length) return false;
+  if (state._loadedPastOn && state._restoredFromKey === dayKey) return false;
+  const keyOf = r => r.id + '|' + r.gid + '|' + (Number(r.slipNo) || 0);
+  const kept = new Set(prevRows.map(keyOf));
+  if ((state.rows || []).some(r => kept.has(keyOf(r)))) return false;
+  return dailyCloseIsLockedForKey(dayKey);
+}
+let _closedSaveSkipNotifiedAt = 0;
+function _notifyClosedSaveSkipped() {
+  if (Date.now() - _closedSaveSkipNotifiedAt < 600000) return;
+  _closedSaveSkipNotifiedAt = Date.now();
+  if (typeof showToast === 'function') showToast('⚠ 営業終了した分を残すため、今の伝票は過去の営業日に保存していません。オーナーへ連絡してください', 6000);
+}
+
 /* 現在のstateを指定した営業日キーでバックアップ（スナップショット）保存する。
    manualSave/autoSave と同じ営業日キー単位の上書き保存。
    自動締め（営業日境界跨ぎ）の直前に、締める前の営業日キーで状態を残すために使う。
    → 締め後も restoreBackup（♻️復元）/過去リストから締め前の状態を復元できる。
    戻り値: true=保存できた（行が空で保存する物が無い時も true）／ false=保存できなかった。
    リストを空にしてよいかは、この戻り値（または saveDayForClose の戻り値）で決める。
-   keepEmpty=true の時は、行が空でも書く（出勤・出退勤を残すため。前の中身に行があれば _archiveLostSnaps が控えへ移す）。 */
-function saveBackupForKey(dayKey, keepEmpty) {
+   keepEmpty=true の時は、行が空でも書く（出勤・出退勤を残すため。前の中身に行があれば _archiveLostSnaps が控えへ移す）。
+   freshLock=true は、営業終了がいま自分で日次締めを掛けた時（締める前は開いていた日なので、今の行で上書きしてよい）。 */
+function saveBackupForKey(dayKey, keepEmpty, freshLock) {
   if (!dayKey) return false;
   const backups = loadBackups();
   const existing = backups.findIndex(b => b.dayKey === dayKey);
@@ -11586,6 +11668,7 @@ function saveBackupForKey(dayKey, keepEmpty) {
   // autoSave() と同じ「空ならスキップ」挙動に揃える（既存の中身は守る）。
   // 既存に中身あり／既存なし／既存も空、いずれも守る物は無いので成功として返す。
   if (state.rows.length === 0 && !keepEmpty) return true;
+  if (!freshLock && existing >= 0 && _wouldDropClosedRows(dayKey, backups[existing])) return false;   // 締めた分は置き換えない
   const snap = _daySnapFromState(dayKey);
   if (existing >= 0) {
     backups[existing] = snap; // 同営業日は上書き
@@ -11604,14 +11687,17 @@ function saveBackupForKey(dayKey, keepEmpty) {
    入れた印として reason:'backupsUnwritable' を付ける（形は _archiveLostSnaps の控えと同じ）。
    戻り値: 'backups'=過去の営業日へ保存できた（行が空で保存する物が無い時も）／ 'recovery'=控えの方に入った／ false=どちらにも入らなかった。
    false の時、呼び出し側はリストを空にしてはいけない。 */
-function saveDayForClose(dayKey) {
+function saveDayForClose(dayKey, freshLock) {
   let saved = false;
-  try { saved = saveBackupForKey(dayKey); } catch (_) {}
+  // 締めた分を守って見送る時の控えは reason を分ける（「営業終了を取り消す」と集計の「今日」は、締めた分の方を使う）
+  let guarded = false;
+  try { guarded = !freshLock && state.rows.length > 0 && _wouldDropClosedRows(dayKey, loadBackups().find(b => b.dayKey === dayKey)); } catch (_) {}
+  try { saved = saveBackupForKey(dayKey, false, freshLock); } catch (_) {}
   if (saved) return 'backups';
   if (!dayKey) return false;
   try {
     const rec = loadRecovery();
-    rec.unshift({ ..._daySnapFromState(dayKey), ...savedStamp('archivedAt'), reason: 'backupsUnwritable' });
+    rec.unshift({ ..._daySnapFromState(dayKey), ...savedStamp('archivedAt'), reason: guarded ? 'closedDayGuard' : 'backupsUnwritable' });
     while (rec.length > RECOVERY_MAX) rec.pop();
     return saveRecovery(rec) ? 'recovery' : false;
   } catch (_) { return false; }
@@ -11645,12 +11731,15 @@ function pickClosedDaySnap(dayKey) {
   return { snap: fromBackups, fromRecovery: false };
 }
 
-function loadState() {
+/* opts.bizExtension: JSON の読み込みで、保存してあった値でなく、この端末の延長を使う（42） */
+function loadState(opts) {
   const s = Persist.read('listState', {
     onError: () => setTimeout(() => { try { showToast('⚠ リストデータの読込に失敗。バックアップからの復元を検討してください'); } catch(_){} }, 100)
   });
   if (!s) return;
   Object.assign(state, s);
+  delete state.bizExtension;
+  _bizExtension = _readBizExtension(opts && 'bizExtension' in opts ? opts.bizExtension : s.bizExtension);   // 営業日を比べる前に戻す
   // 旧スキーマの行を補填（cashEntries/cardEntries/linkedParentId/storeIn/storeOut 等）
   state.rows.forEach(r => normalizeRow(r, { rotCols: state.rotCols, extCols: state.extCols }));
   // R5: 締め忘れ→翌日再起動の検知。保存営業日と現在営業日がズレ、かつ行が残っていれば、前の営業日として締める。
@@ -11730,7 +11819,7 @@ function checkStaleBizDay(savedKey, opts) {
       try { dailyCloseLockForKey(savedKey); } catch (_) {}
       // 過去の営業日（backups）へ、書けなければ「消えた営業日の控え」へ。どちらにも残せないなら、締めを見送る（行は空にしない）
       let saved = false;
-      try { saved = saveDayForClose(savedKey); } catch (_) {}
+      try { saved = saveDayForClose(savedKey, !lockedBefore); } catch (_) {}
       if (!saved) {
         // 見送った時は、この処理で掛けた日次締めのロックを外す（前から掛かっていた時は残す）。
         // 掛けたままだと集計のボタンが「営業終了を取り消す」だけになり、営業終了の入口が無くなる
@@ -11793,7 +11882,7 @@ function applySnapshot(snap) {
 
 /* 過去の営業日（backups）が読めない間は、読み込み（設定）・🔧消えた日を戻す・過去の日を入力する はどれも役に立たない（読めないので書けない）。
    押された時は案内だけ出して、backups に触れずに終える（2026-11-02）。 */
-const BACKUPS_UNREADABLE_NOTICE = '過去の営業日のファイルが読めないため、いまはここから戻せません。運営者が対応します。今日の入力と営業終了はいつも通りで大丈夫です。';
+const BACKUPS_UNREADABLE_NOTICE = '過去の営業日のファイルが読めないため、過去の日は表示できません。集計の「クラウドから戻す」で作り直せます。戻せない時は運営者が対応します。今日の入力と営業終了はいつも通りで大丈夫です。';
 function backupsUnreadable() { return Persist.failedReads.has('backups'); }
 async function notifyBackupsUnreadable() { await appAlert(BACKUPS_UNREADABLE_NOTICE); }
 
@@ -11922,9 +12011,9 @@ function showRestoreModal(backups) {
           ${bizKeyToLabel(snap.dayKey)}${todayBadge}
         </div>
         <div style="font-size:10px;color:var(--tx3);margin-top:2px;display:flex;gap:12px">
-          <span>入客 <b style="color:var(--tx2)">${snap.guests ?? snap.rows?.length ?? '?'}人</b></span>
+          <span>入客 <b style="color:var(--tx2)">${escHtml(String(snap.guests ?? snap.rows?.length ?? '?'))}人</b></span>
           <span>売上 <b style="color:var(--green)">¥${snapSales.toLocaleString()}</b></span>
-          <span style="color:var(--tx3)">保存: ${snap.savedAt || '—'}</span>
+          <span style="color:var(--tx3)">保存: ${escHtml(String(snap.savedAt || '—'))}</span>
         </div>
       </div>
       <button class="restore-do-btn" data-idx="${idx}" style="
@@ -12092,6 +12181,9 @@ async function restoreFromRecovery(idx) {
     `この日に今保存されているデータは、この控えで置き換わります。`, { danger: true });
   if (!ok) return;
   const { archivedAt, archivedAtIso, reason, ...clean } = snap;   // 退避メタ（退避日時・退避の理由）は外して書き戻す
+  // 保存時刻は戻した今にする（古いままだと、クラウドの控えが「古い中身」として受け取らない）
+  const stamp = savedStamp('savedAt');
+  Object.assign(clean, { restoredFrom:{ savedAt:_snapContentStamp(clean), at:stamp.savedAtIso } }, stamp);
   const backups  = loadBackups();
   const existing = backups.findIndex(b => b.dayKey === clean.dayKey);
   if (existing >= 0) backups[existing] = clean;
@@ -12283,8 +12375,44 @@ function addCustomGroup() {
   inp.value = '';
   addGroup(c);
 }
+/* 営業終了の控えから戻す行。控えを保存した後に消した伝票（伝票を全部消して営業終了した時は、控えに残っている）は戻さない */
+function _closedRowsToRestore(dayKey, snap) {
+  const rows = Array.isArray(snap && snap.rows) ? snap.rows : [];
+  const savedAt = _snapSavedTime(snap);
+  if (!rows.length || !savedAt) return rows;
+  const deleted = new Set(loadDeletedSlips()
+    .filter(e => e && e.bizDayKey === dayKey && e.deletedAt >= savedAt)
+    .flatMap(e => (e.rows || []).map(r => r.id)));
+  return rows.filter(r => !deleted.has(r.id));
+}
+/* 営業終了した日（行は空・日次締めロック中）に最初の伝票を入れる時は、締めた伝票の続きに足す（2026-12-24 J-191）。
+   名簿・出勤・出退勤は今の画面の物を残す（手動の営業終了はこれらを消さず、締めた後に押した退勤の方が新しい） */
+function _reopenClosedDayForNewSlip() {
+  if (state.rows.length !== 0 || state._restoredFromKey) return;
+  const dayKey = getBizDayKey();
+  if (!dailyCloseIsLockedForKey(dayKey)) return;
+  const snap = pickClosedDaySnap(dayKey).snap;
+  const rows = _closedRowsToRestore(dayKey, snap);
+  if (!rows.length) {
+    // 戻す行が無い。売上0で締めた日はロックだけ外す（給与は今の出勤から数え直される）。売上がある日は変えない
+    const frozen = _dailyCloseNormalizeFrozen((loadDailyClose()[dayKey] || {}).frozen);
+    if (!frozen.totalSales) dailyCloseUnlockForKey(dayKey);
+    return;
+  }
+  if (!dailyCloseUnlockForKey(dayKey)) return;   // ロックを外せない時は、行も戻さない
+  const copy = JSON.parse(JSON.stringify(snap));   // 控え（覚えている物を含む）と中身を共有しない
+  const keep = new Set(rows.map(r => r.id));
+  state.rows = copy.rows.filter(r => keep.has(r.id));
+  ['nextGid', 'nextGuest', 'rotCols', 'extCols'].forEach(k => { if (copy[k] !== undefined) state[k] = copy[k]; });
+  state.manualSort = copy.manualSort === true;
+  state.rows.forEach(r => normalizeRow(r, { rotCols: state.rotCols, extCols: state.extCols }));
+  // ↩ で戻るのは、このあと足す伝票だけにする
+  try { undoStack.length = 0; undoLabels.length = 0; redoStack.length = 0; redoLabels.length = 0; refreshHistoryBtns(); } catch (_) {}
+  showToast('営業終了を取り消して、締めた伝票の続きに追加しました。終わったらもう一度「営業終了」を押してください', 6000);
+}
 function addGroup(count) {
   if (!count || count < 1) return;
+  _reopenClosedDayForNewSlip();
   pushUndo();
   const gid      = state.nextGid++;
   const slipNo   = assignNextSlipNo();
@@ -12976,7 +13104,7 @@ function rowCardCount(r) {
 const SLIP_PRICING_CFG_KEYS = [
   'setPrice', 'earlySetEnabled', 'earlySetFromH', 'earlySetToH', 'earlySetPrice', 'dohanIncludesSet',
   'nominateFee', 'dohanFee', 'jonaiFee', 'enchoshimeiFee', 'listShimeiNoCharge',
-  'extOptions', 'extNames', 'extPrices', 'extBasePerSeat', 'extFeePerSeat',
+  'extOptions', 'extNames', 'extPrices', 'extBasePerSeat',
   'extFeeOnHonshimei', 'extFeeOnJounai', 'extFeeOnEnchoshimei', 'shimeiExtItems', 'doubanAsHonshimeiExt',
   'taxRate', 'taxRound', 'specialRateRound', 'discountAfterTax',
   'vipEnabled', 'vipSeats', 'vipTaxRate', 'vipTaxRateEnabled',
@@ -13578,6 +13706,7 @@ function _castRenameInRow(row, oldName, newName) {
   if (_castRenameList(row.rotations2, oldName, newName)) changed = true;
   if (_castRenameList(row.departedCasts, oldName, newName)) changed = true;
   if (_castRenameField(row.departedGuestRows, 'cast', oldName, newName)) changed = true;
+  (Array.isArray(row.departedGuestRows) ? row.departedGuestRows : []).forEach(d => { if (_castRenameList(d?.also, oldName, newName)) changed = true; if (_castRenameList(d?.keep, oldName, newName)) changed = true; });
   if (_castRenameField(row.designationStops, 'cast', oldName, newName)) changed = true;
   if (_castRenameField(row.designationRetargets, 'cast', oldName, newName)) changed = true;
   if (_castRenameList(row.extTrialExclude, oldName, newName)) changed = true;
@@ -17779,6 +17908,71 @@ function _posDepartedCasts(row) {
   return Array.isArray(first.departedCasts) ? first.departedCasts : [];
 }
 function _posDepartedCount(row) { return _posDepartedCasts(row).length; }
+/* 指名の付いたお客様の退席（2026-12-24 J-040）。departedCasts はお客様1人につき1件（代表の1人）で、長さが人数の正本。
+   同じお客様のほかの指名は departedGuestRows の also に持つ。同じ名前の n 件目の退席は、同じ名前の n 件目の記録と組にする */
+function _posDepartureEntries(first, rows = state.rows) {
+  const seen = {};
+  const records = first?.departedGuestRows || [];
+  return (first?.departedCasts || []).map((cast, di) => {
+    if (!cast) return null;
+    const nth = seen[cast] || 0;
+    seen[cast] = nth + 1;
+    const record = records.filter(d => d.cast === cast)[nth] || null;
+    const candidates = record ? [] : _posGuestDepartureCandidates(first, cast, rows);
+    const rowId = record ? record.rowId : (candidates.length === 1 ? candidates[0].id : null);
+    return { di, cast, rowId, record, also: Array.isArray(record?.also) ? record.also : [] };
+  }).filter(Boolean);
+}
+/* 延長指名料を止めるキャスト。退席したお客様の指名全員。
+   ただし、退席を押した時にまだ残っている別のお客様（別の行）にも指名で付いていたキャストは、記録の keep に入れて止めない。
+   keep に無い子は後から計算し直さない（止めた子を後で別のお客様が指名しても、さかのぼって足さない）。keep の無い古い記録は全員止める。
+   keep が効くのは、退席していない行にその子の指名が今もある時だけ（指名を外した・行を減らした・行から決められない時は止める） */
+function _posStoppedCasts(row) {
+  if (!row) return new Set();
+  const first = (state.rows || []).find(r => r.gid === row.gid && r.isFirst) || row;
+  const entries = _posDepartureEntries(first);
+  const goneRows = new Set(entries.map(e => e.rowId));
+  const stays = cast => _posGuestDepartureCandidates(first, cast).some(r => !goneRows.has(r.id));
+  return new Set(entries.flatMap(e => [e.cast, ...e.also].filter(cast => !(e.record?.keep?.includes(cast) && stays(cast)))));
+}
+/* 記録の keep（退席を押した時に、止めないと決めたキャスト）へ足す */
+function _posKeepFee(record, casts) {
+  if (casts.length) record.keep = [...new Set([...(record.keep || []), ...casts])];
+}
+/* そのお客様（行）に指名で付いているキャスト（指名を外した子は含めない） */
+function _posRowDesignatedCasts(first, r) {
+  const names = [r.mainCast, ...(r.subCasts || []).map(s => s.cast)].filter(Boolean);
+  return [...new Set(names)].filter(cast => _posGuestDepartureCandidates(first, cast, [r]).length && !_posDesignationStop(first, cast));
+}
+/* departedCasts の di 番目（指名の退席）を、組になる記録（also を含む）ごと消す */
+function _posRemoveDeparture(first, di) {
+  const entry = _posDepartureEntries(first).find(e => e.di === di);
+  first.departedCasts.splice(di, 1);
+  if (!entry?.record) return;
+  first.departedGuestRows = first.departedGuestRows.filter(d => d !== entry.record);
+  // 戻ったお客様に指名で付いている子は、残る退席の記録でも止めない
+  const rest = _posDepartureEntries(first);
+  if (rest.some(e => e.rowId === entry.rowId)) return;   // 同じ行の記録がまだある（戻っていない）
+  rest.forEach(e => {
+    if (e.record) _posKeepFee(e.record, [e.cast, ...e.also]
+      .filter(c => _posGuestDepartureCandidates(first, c).some(r => r.id === entry.rowId)));
+  });
+}
+/* お客様 rowId を、指名 cast の退席として1件足す */
+function _posAddDeparture(first, cast, rowId, also) {
+  if (!Array.isArray(first.departedCasts)) first.departedCasts = [];
+  // 記録の無い古い退席は、組がずれないように記録を作る。組の無い記録（古い版の取り消しの残り）は捨てる
+  const own = _posDepartureEntries(first).filter(e => e.cast === cast)
+    .map(e => e.record || { cast, rowId: e.rowId });
+  const records = (first.departedGuestRows || []).filter(d => d.cast !== cast).concat(own);
+  const record = also.length ? { cast, rowId, also } : { cast, rowId };
+  // 止めないキャストは、押した時に決める（このお客様のほかに、まだ残っている行にも指名で付いている子）
+  const gone = new Set([rowId, ..._posDepartureEntries(first).map(e => e.rowId)]);
+  _posKeepFee(record, [cast, ...also].filter(c => _posGuestDepartureCandidates(first, c).some(r => !gone.has(r.id))));
+  records.push(record);
+  first.departedCasts.push(cast);
+  first.departedGuestRows = records;
+}
 /* キャスト名だけの旧退席記録は、指名欄から一意に特定できる場合だけ行へ対応させる。 */
 function _posGuestDepartureCandidates(first, cast, rows = state.rows) {
   const types = ['honshimei','douban','jounai','enchoshimei','modori_honshimei','modori_enchoshimei'];
@@ -17819,12 +18013,7 @@ function _posGuestLabel(first, r) {
 function _posGuestIsDeparted(row, rows = state.rows) {
   const first = rows.find(r => r.gid === row.gid && r.isFirst) || row;
   if (_posFreeDepartedRowIds(first).includes(row.id)) return true;
-  return (first.departedCasts || []).filter(Boolean).some(cast => {
-    const saved = (first.departedGuestRows || []).find(d => d.cast === cast);
-    if (saved) return saved.rowId === row.id;
-    const candidates = _posGuestDepartureCandidates(first, cast, rows);
-    return candidates.length === 1 && candidates[0].id === row.id;
-  });
+  return _posDepartureEntries(first, rows).some(e => e.rowId === row.id);
 }
 /* 先頭行の延長欄のうち「会計用の記録だけ」のもの（リスト表・印刷には出さない）。
    退席したお客様の行には延長を入れず、残っているお客様の行に課金席数ぶんだけ入れる（2026-10-11 オーナー指示）。
@@ -17970,9 +18159,9 @@ function _posAutoExtShimeiFeeSync(row, min) {
     return [{ after: null, rounds }];
   };
   const afterOf = o => vipSplitOrderAfter(o, row);
-  const departed = _posDepartedCasts(row);
+  const departed = _posStoppedCasts(row);
   _posTableDesignations(row, false, cfg.listShimeiNoCharge === true).forEach(d => {
-    if (!d.cast || departed.includes(d.cast)) return;
+    if (!d.cast || departed.has(d.cast)) return;
     let type = '';
     if (d.role === '本指名') type = 'honen';
     else if (d.role === '同伴' && cfg.doubanAsHonshimeiExt !== false) type = 'honen';
@@ -18016,7 +18205,7 @@ function _posAutoExtShimeiFeeSync(row, min) {
 }
 /* 空場内（金額0円・キャスト無しの場内ボタン）の、指定した延長ラウンドへの上乗せ額。
    同一伝票（グループ先頭行）の posOrders から category==='jonai_empty' の qty 合計を求め、
-   そのラウンドの場内延長指名料を本数倍する。cfg.extFeePerSeat が true なら課金席数も掛ける。
+   そのラウンドの場内延長指名料を本数倍する（人数は掛けない。もう1人分乗せたい時は空場内をもう1回押す）。
    defer の刻印は既存データ互換のため残すが、上乗せ額の計算には使わない。
    状態は一切持たず posOrders から都度導出するため、延長の入力経路（POS / リスト表直接編集）を
    問わず自動で追従する（オーナー確定事項: 以降の延長すべてに毎回上乗せ）。
@@ -18029,7 +18218,8 @@ function _emptyJonaiForRound(row, idx, seats, roundNo) {
     .filter(o => o.category === 'jonai_empty' && (Number(o.fromRound) || 0) <= roundNo)
     .reduce((sum, o) => sum + (Number(o.qty) || 1), 0);
   const fee = _posExtFeeForType('jounai', idx);
-  const mul = cfg.extFeePerSeat ? Math.max(1, seats || 1) : 1;
+  // 設定「延長指名料を人数ぶん取る」（extFeePerSeat）は 2026-12-24 に廃止。精算済みの伝票だけは金額を変えないため、精算時の写し（写しの無い古い伝票は端末の保存に残る値）に従う
+  const mul = row.settled && (slipPricingOf(row) || cfg).extFeePerSeat === true ? Math.max(1, seats || 1) : 1;
   return qty * fee * mul;
 }
 /* 延長"基本料"の合計（単一式）。calcBill・_posSeatLineItems・_posExtTrial の3者が
@@ -18038,7 +18228,7 @@ function _emptyJonaiForRound(row, idx, seats, roundNo) {
    cfg.extBasePerSeat===false の時は席数=1（卓単位）。
    ※旧 _posGroupExtBase の「先頭1席は calcBill・残り席は別足し」という二段持ちは廃止し、
      ここで全席ぶんをまとめて計上する（calcBill から本関数を呼ぶ）。
-   空場内の上乗せ（_emptyJonaiForRound）は各ラウンドの場内延長指名料を使い、設定に応じて席数を掛ける。 */
+   空場内の上乗せ（_emptyJonaiForRound）は各ラウンドの場内延長指名料を使う。 */
 function _posExtBaseTotal(row) {
   if (!row) return 0;
   const split = _posExtBaseSplit(row);
@@ -18210,7 +18400,7 @@ function _posSeatLineItemsCore(row, side) {
   // ※延長"指名料"は本ルールでは自動加算しない（源泉はボーイ手入力の本延/延指オーダーのみ。posOrders側で表示）。
   //   よって mainType/subCast 由来の延長指名料行はここでは一切出さない。
   const _rounds = (typeof _posExtRounds === 'function') ? _posExtRounds(row) : [];
-  // 空場内の上乗せ：ラウンドの分数に対応する場内延長指名料を使い、設定に応じて課金席数を掛ける。
+  // 空場内の上乗せ：ラウンドの分数に対応する場内延長指名料を使う。
   // 同じ行へ集約する行ではラウンド数ぶんを extra（qty×amount とは別枠の加算額）へ乗せる。
   const _baseAgg = {};   // 表の行番号(idx) → { idx, min, qty, extra }
   const _moveSplit = (side === 'before' || side === 'after') && vipMoveActive(row, cfg) ? vipMoveOf(row) : null;
@@ -18241,8 +18431,8 @@ function _posSeatLineItemsCore(row, side) {
 /* 退席の表示ライン（伝票・印刷の最下部に離して出す用）。明細ではないので _posSeatLineItems には混ぜない。 */
 function _posDepartedLines(row) {
   const dep = (typeof _posDepartedCasts === 'function') ? _posDepartedCasts(row) : [];
-  const out = [];
-  dep.forEach(c => { if (c) out.push('退席:' + c); });
+  const first = row && ((state.rows || []).find(r => r.gid === row.gid && r.isFirst) || row);
+  const out = _posDepartureEntries(first).map(e => '退席:' + [e.cast, ...e.also].join('・'));
   const freeDep = dep.filter(d => !d).length;
   if (freeDep) out.push('退席（フリー）×' + freeDep);
   return out;
@@ -20082,7 +20272,8 @@ function _posPickDepartedGuest(first, cast, candidates) {
 }
 function _posConfirmDepartedGuest(gid, cast, rowId) {
   const first = state.rows.find(r => r.gid === gid && r.isFirst);
-  if (!first || first.settled || String(posBetaState.selectedGid) !== String(gid) || (first.departedCasts || []).includes(cast)) {
+  if (!first || first.settled || String(posBetaState.selectedGid) !== String(gid)
+    || _posDepartureEntries(first).some(e => e.cast === cast || e.also.includes(cast))) {
     document.getElementById('pos-departed-guest-overlay')?.remove();
     showToast('伝票の状態が変わりました。人数の調整を開き直してください');
     return;
@@ -20156,12 +20347,38 @@ function posOpenDepartedModal() {
     + '<span style="font-size:16px;font-weight:800">' + title + '</span>'
     + '<span style="font-size:12.5px;color:var(--tx3);font-weight:400">' + sub + '</span>'
     + '</button>';
-  const desigBtns = desigs.map(d => {
-    const isDep = departed.includes(d.cast);
-    return rowBtn('posToggleDeparted(&quot;' + esc(d.cast) + '&quot;)', isDep ? ' onslip' : '',
-      escHtml(d.cast + '（' + d.role + '）のお客様が帰った') + (isDep ? '　✓退席中' : ''),
-      '次の延長から1名分減り、' + escHtml(d.cast) + 'の延長指名料も付きません');
-  }).join('');
+  // ボタンはお客様（行）ごと。どのお客様か行から決められない指名（注文にだけある指名など）は、キャストごと
+  const groupRows = state.rows.filter(r => r.gid === first.gid);
+  const entries = _posDepartureEntries(first);
+  const goneRows = new Set(entries.map(e => e.rowId));
+  const stopped = _posStoppedCasts(first);
+  const roleOf = cast => desigs.find(d => d.cast === cast)?.role;
+  const castBtn = (cast, isDep) => rowBtn('posToggleDeparted(&quot;' + esc(cast) + '&quot;)', isDep ? ' onslip' : '',
+    escHtml(cast + (roleOf(cast) ? '（' + roleOf(cast) + '）' : '') + 'のお客様が帰った') + (isDep ? '　✓退席中' : ''),
+    '次の延長から1名分減り、' + escHtml(cast) + 'の延長指名料も付きません');
+  const guestBtns = [];
+  groupRows.forEach((r, index) => {
+    const mine = entries.filter(e => e.rowId === r.id);
+    const casts = _posRowDesignatedCasts(first, r);
+    if (!casts.some(roleOf) && !mine.some(e => _posGuestDepartureCandidates(first, e.cast).length)) return;
+    // 両方押して保存済みの伝票（1人に2件）は、1件ずつ取り消せるようにキャストごとに出す
+    if (mine.length > 1) { mine.forEach(e => guestBtns.push(castBtn(e.cast, true))); return; }
+    const isDep = mine.length === 1;
+    const names = casts.length ? casts : [mine[0].cast, ...mine[0].also];
+    const stays = cast => !stopped.has(cast)
+      && (isDep || _posGuestDepartureCandidates(first, cast).some(o => o.id !== r.id && !goneRows.has(o.id)));
+    const off = names.filter(c => !stays(c));
+    const on = names.filter(stays);
+    const sameName = groupRows.some(o => o.id !== r.id && _posRowDesignatedCasts(first, o).some(c => names.includes(c)));
+    const title = (names.length === 1 && roleOf(names[0]) ? names[0] + '（' + roleOf(names[0]) + '）' : names.join('・'))
+      + 'のお客様が帰った' + (sameName ? '（客' + (index + 1) + (r.guestName ? ' ' + r.guestName : '') + '）' : '');
+    const sub = '次の延長から1名分減り' + (off.length ? '、' + off.join('・') + 'の延長指名料も付きません' : 'ます')
+      + (on.length ? '。' + on.join('・') + 'の延長指名料は付きます' : '');
+    guestBtns.push(rowBtn('posToggleDepartedGuest(&quot;' + esc(r.id) + '&quot;)', isDep ? ' onslip' : '',
+      escHtml(title) + (isDep ? '　✓退席中' : ''), escHtml(sub)));
+  });
+  const desigBtns = guestBtns.join('') + desigs.filter(d => !_posGuestDepartureCandidates(first, d.cast).length)
+    .map(d => castBtn(d.cast, entries.some(e => e.cast === d.cast || e.also.includes(d.cast)))).join('');
   const freeDep = departed.filter(d => !d).length;
   const freeGuests = _posFreeDepartedRowIds(first)
     .map(id => state.rows.find(r => r.gid === first.gid && r.id === id)).filter(Boolean)
@@ -20227,25 +20444,76 @@ function posToggleDeparted(cast, rowId) {
   const row = posSelectedRow(); if (!row) return;
   const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
   if (first.settled || !cast) return;
-  const arr = Array.isArray(first.departedCasts) ? first.departedCasts : [];
-  const i = arr.indexOf(cast);
-  let target;
-  if (i < 0) {
-    if (arr.length >= (row.gcount || 1) - 1) { showToast('これ以上は退席にできません（最低1席）'); return; }
-    const candidates = _posGuestDepartureCandidates(first, cast);
-    target = rowId == null ? (candidates.length === 1 ? candidates[0] : null)
-      : state.rows.find(r => r.gid === first.gid && r.id === rowId);
-    if (rowId != null && (!target || (candidates.length && !candidates.includes(target)))) return;
-    if (!target) { _posPickDepartedGuest(first, cast, candidates); return; }
+  const entries = _posDepartureEntries(first);
+  const candidates = _posGuestDepartureCandidates(first, cast);
+  const own = entries.find(e => e.cast === cast);
+  const joined = own ? null : entries.find(e => e.also.includes(cast));
+  if (own || joined) {   // 再クリックで取消。表示先も消す
+    pushUndo();
+    if (own && !candidates.length && own.also.length) {
+      // 注文だけの指名が代表で、同じお客様にほかの指名がある: そのキャストだけ外し、人数は変えない
+      const next = own.also.shift();
+      own.record.cast = next;
+      first.departedCasts[own.di] = next;
+    } else if (own) _posRemoveDeparture(first, own.di);
+    else if (!candidates.length) joined.also.splice(joined.also.indexOf(cast), 1);
+    else _posRemoveDeparture(first, joined.di);
+    _posDepartedSaved();
+    return;
   }
+  const full = (first.departedCasts || []).length >= (row.gcount || 1) - 1;
+  const target = rowId == null ? (candidates.length === 1 ? candidates[0] : null)
+    : state.rows.find(r => r.gid === first.gid && r.id === rowId);
+  if (rowId != null && (!target || (candidates.length && !candidates.includes(target)))) return;
+  if (!target) {
+    if (full) { showToast('これ以上は退席にできません（最低1席）'); return; }
+    _posPickDepartedGuest(first, cast, candidates);
+    return;
+  }
+  _posDepartGuest(first, target, cast);
+}
+/* お客様（行）のボタン。退席中なら1件取り消し、そうでなければそのお客様の指名全員で1名の退席にする */
+function posToggleDepartedGuest(rowId) {
+  const row = posSelectedRow(); if (!row) return;
+  const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
+  const target = state.rows.find(r => r.gid === first.gid && r.id === rowId);
+  if (first.settled || !target) return;
+  const mine = _posDepartureEntries(first).filter(e => e.rowId === rowId);
+  if (mine.length) {
+    pushUndo();
+    _posRemoveDeparture(first, mine[mine.length - 1].di);
+    _posDepartedSaved();
+    return;
+  }
+  const casts = _posRowDesignatedCasts(first, target);
+  if (!casts.length) return;
+  _posDepartGuest(first, target, casts.find(c => !(first.departedCasts || []).includes(c)) || casts[0]);
+}
+function _posDepartGuest(first, target, cast) {
+  if (!Array.isArray(first.departedCasts)) first.departedCasts = [];
+  // このお客様がもう指名の退席になっている（注文だけの指名を後から選んだ）: 人数は変えず、止めるキャストに足す
+  const existing = _posDepartureEntries(first).find(e => e.rowId === target.id && e.record);
+  if (existing) {
+    pushUndo();
+    existing.record.also = [...existing.also, cast];
+    _posDepartedSaved();
+    return;
+  }
+  // 「人数だけ減らす」で退席中のお客様は、その1件を指名の退席に置き換える（1人を2名分にしない）
+  const freeRows = Array.isArray(first.departedFreeRows) ? first.departedFreeRows : [];
+  const order = _posFreeDepartedRowIds(first).includes(target.id) ? freeRows.indexOf(target.id) : -1;
+  if (order < 0 && first.departedCasts.length >= (Number(first.gcount) || 1) - 1) { showToast('これ以上は退席にできません（最低1席）'); return; }
   pushUndo();
-  first.departedCasts = arr;
-  first.departedGuestRows = (first.departedGuestRows || []).filter(d => d.cast !== cast);
-  if (i >= 0) arr.splice(i, 1); // 再クリックで取消。表示先も消す
-  else {
-    arr.push(cast);
-    first.departedGuestRows.push({ cast, rowId:target.id });
+  if (order >= 0) {
+    let n = -1;
+    const di = first.departedCasts.findIndex(c => !c && ++n === order);
+    _posRemoveFreeDepartedAt(first, di);
+    first.departedCasts.splice(di, 1);
   }
+  _posAddDeparture(first, cast, target.id, _posRowDesignatedCasts(first, target).filter(c => c !== cast));
+  _posDepartedSaved();
+}
+function _posDepartedSaved() {
   document.getElementById('pos-departed-guest-overlay')?.remove();
   saveState(); renderTable(); renderPOSPanel(); posOpenDepartedModal();
 }
@@ -21229,7 +21497,7 @@ function _extMappingEntries(row, min, mapping) {
   const entries = [];
   const missing = new Set();
   for (const d of _posTableDesignations(row, false, cfg.listShimeiNoCharge === true)) {
-    if (!d.cast || _posDepartedCasts(row).includes(d.cast)) continue;
+    if (!d.cast || _posStoppedCasts(row).has(d.cast)) continue;
     const role = EXT_MAPPING_ROLES.find(r => r.label === d.role);
     if (!role || (role.key === 'douban' && cfg.doubanAsHonshimeiExt === false)) continue;
     for (const key of extMappingKeys(min, role.key, mapping)) {
@@ -22496,6 +22764,7 @@ const OwnerExport = (() => {
       settings:typeof value?.settings === 'string' ? value.settings : null,
       customerBackup:typeof value?.customerBackup === 'string' ? value.customerBackup : null,
     };
+    DayBackup.setHave(value?.dayBackups);
   }
 
   function markSkipped(candidate, reason) {
@@ -22589,7 +22858,11 @@ const OwnerExport = (() => {
     // 取りこぼしに備えて、10分たったら変わっていなくても見直す（2026-11-01 アンベリールの「Out of Memory」）
     const key = idleKey(currentDay, ctx);
     const idleAge = Date.now() - idleCheckedAt;   // 時計が戻ってマイナスになった時は見直す
-    if (key === idleCheckedKey && idleAge >= 0 && idleAge < OWNER_IDLE_RECHECK_MS) return false;
+    if (key === idleCheckedKey && idleAge >= 0 && idleAge < OWNER_IDLE_RECHECK_MS) {
+      // 表と顧客は見直さない。アプリのままの控え（47j）がまだ残っている時だけ、過去の営業日を読む
+      if (DayBackup.due()) DayBackup.consider(loadBackups(), [currentDay, getBizDayKey()], ctx);
+      return false;
+    }
 
     // 顧客データが壊れて読めない時は、顧客一覧を送らない（読めない顧客は0件として返るので、送るとダッシュボードの顧客一覧が空で上書きされる）。
     // 読めずに止めている間は読み直さない（読むたびに警告と壊れたデータの退避コピーが増える）。直して読めたら、次の周期から今までどおり送る（2026-11-01）
@@ -22612,6 +22885,7 @@ const OwnerExport = (() => {
     }
 
     const loadedBackups = loadBackups();
+    DayBackup.consider(loadedBackups, [currentDay, getBizDayKey()], ctx);   // 同じ読み込みから、アプリのままの控えも送る（47j）
     const backups = (Array.isArray(loadedBackups) ? loadedBackups : [])
       .map(backup => ({
         source:backup || {},
@@ -22666,6 +22940,7 @@ const OwnerExport = (() => {
     pausedUntil = { settings:0, customerBackup:0 };
     lastCustomerBackupAt = 0;
     backupHashCache = new Map();
+    DayBackup.reset();
   }
 
   /* 控え（設定または顧客）が大きさの上限で送れていないか。設定の店外モニター欄に出す */
@@ -23577,6 +23852,418 @@ const RemoteSettings = (() => {
   };
   return api;
 })();
+/* ================================================================
+   過去の営業日のクラウド控えと復元（2026-12-24）
+   設計: .company/dev/specs/2026-11-02-nightlistdx-過去の営業日のクラウド控えと復元.md
+   - 送る: 過去の営業日を、アプリのままの形（kind:'dayBackup'、1日1件）で送る。47f の OwnerExport が過去の営業日を読んだ時に
+     consider へ渡し、そこから最大5日ぶんを取り出して1秒あけて送る。次に取り出すのは5分以上あと。行が0の日は送らない。
+     中身に客名などが入るので、コンソールには中身も例外の本文も出さない。
+   - 戻す: 過去の営業日が読めない時だけ、集計の「クラウドから戻す」で /restore-days から1日ずつ受け取って作り直す。
+     壊れた backups.json を別の名前で残せてからだけ書く。通信や書き込みで失敗した時は何も変えない。
+     受け取れたのに中身が合わない日は、その日だけ飛ばす。「今日は対象外」はクラウドの控えだけで、この端末の営業終了の控えは今日の分も入れる。
+================================================================ */
+const DayBackup = (() => {
+  const SIZE_LIMIT = 600000;               // 1日ぶんの送信の上限（文字数）。1文字が最大3バイトでも、受け側の1件2MBに収まる
+  const BATCH = 5;                         // 1回読んだら送る日数の上限。端末が持つ送信待ちはこの分だけ
+  const GAP_MS = 1000;                     // 続けて送る時の間
+  const READ_GAP_MS = 5 * 60000;           // 次に取り出すまでの間
+  const HASH_PER_PASS = 40;                // 1回の読み込みで中身のハッシュを取り直す日数の上限
+  const REHASH_MS = 6 * 3600000;           // 保存時刻を変えずに中身を書き換える操作（名前変更・顧客統合など）を拾い直す間隔
+  const PAUSE_MS = 3600000;                // 401 で断られた後と、失敗した日を送り直すまでの間
+  const TIMEOUT_MS = 30000;
+  let have = {};                           // クラウドが持っている日 → ハッシュ
+  let supported = false;                   // dataHave に dayBackups がある Worker か（古い Worker には送らない）
+  let pausedUntil = 0;
+  let skipped = new Set();                 // 大きさの上限で送れない日
+  let refused = new Map();                 // 受け側の方が新しいと断られた日 → その時の目印（中身か保存時刻が変わるまで送らない）
+  let failedUntil = new Map();             // 送れなかった日 → 送り直してよい時刻
+  let cache = new Map();                   // 日 → { savedAt, hash }
+  let cacheSince = 0;
+  let pending = false;                     // まだ送る日が残っていそうか
+  let readAt = 0;                          // 最後に取り出した時刻
+  let sending = null;                      // 送信中の Promise
+  let generation = 0;
+
+  function reset() {
+    generation++;
+    have = {};
+    supported = false;
+    pausedUntil = 0;
+    skipped = new Set();
+    refused = new Map();
+    failedUntil = new Map();
+    cache = new Map();
+    cacheSince = 0;
+    pending = false;
+    readAt = 0;
+  }
+
+  function setHave(value) {
+    const next = !!value && typeof value === 'object';
+    if (next && !supported) pending = true;
+    supported = next;
+    have = next ? { ...value } : {};
+  }
+
+  function tooSoon() { const age = Date.now() - readAt; return !!readAt && age >= 0 && age < READ_GAP_MS; }
+
+  /* 表や顧客の見直しが要らない周期でも、控えのためだけに過去の営業日を読むか */
+  function due() {
+    // 読めない・鍵が無い間は送れないので、そのために毎周期読まない
+    return supported && pending && !sending && Date.now() >= pausedUntil && !tooSoon()
+      && !Persist.failedReads.has('backups') && !!monitorShopKeyForSend(cfg.monitorShopId);
+  }
+
+  /* 読んだばかりの過去の営業日から、送る分を最大 BATCH 日取り出して、裏で送り始める */
+  function consider(backups, excludedDays, ctx) {
+    if (!supported || Date.now() < pausedUntil) return;
+    // 過去の営業日が読めない間は送らない（壊れた中身・空でクラウドの控えを上書きしない）
+    if (Persist.failedReads.has('backups') || !Array.isArray(backups)) return;
+    if (sending || tooSoon()) { pending = true; return; }
+    const shopKey = monitorShopKeyForSend(cfg.monitorShopId);
+    if (!shopKey) return;                  // 控えは店ごとの鍵がある時だけ受け付けられる
+    readAt = Date.now();
+    pending = false;
+    const age = Date.now() - cacheSince;
+    if (age < 0 || age >= REHASH_MS) { cache = new Map(); cacheSince = Date.now(); }
+    // 行が0の日は送らない（過去の日を作っただけの空の日で、クラウドの中身のある控えを置き換えない）
+    const days = backups
+      .filter(snap => snap && /^\d{8}$/.test(snap.dayKey) && Array.isArray(snap.rows) && snap.rows.length > 0
+        && !excludedDays.includes(snap.dayKey) && !skipped.has(snap.dayKey) && !(failedUntil.get(snap.dayKey) > Date.now()))
+      .sort((a, b) => b.dayKey.localeCompare(a.dayKey));
+    const items = [];
+    let hashed = 0;
+    for (const snap of days) {
+      const day = snap.dayKey;
+      const savedAt = String(snap.savedAtIso || '') + '|' + String(snap.savedAt || '');
+      let entry = cache.get(day);
+      if (!entry || entry.savedAt !== savedAt) {
+        if (hashed >= HASH_PER_PASS) { pending = true; break; }
+        entry = { savedAt, hash:ownerDatasetHash(snap) };   // 1日ぶんずつ文字列にする（全日をまとめない）
+        cache.set(day, entry);
+        hashed++;
+      }
+      const mark = entry.hash + '|' + savedAt;
+      if (have[day] === entry.hash || refused.get(day) === mark) continue;
+      if (items.length >= BATCH) { pending = true; break; }
+      const hash = ownerDatasetHash(snap);
+      const text = JSON.stringify({
+        writeToken:cfg.monitorWriteToken, readToken:cfg.monitorReadToken, shopId:cfg.monitorShopId, shopKey,
+        kind:'dayBackup', day, hash,
+        dataset:{ v:1, kind:'dayBackup', shopId:ctx.shopId || '', shopName:ctx.shopName || '', day, generatedAt:Date.now(), hash, data:snap },
+      });
+      if (text.length > SIZE_LIMIT) {
+        skipped.add(day);
+        console.warn('[DayBackup] skipped oversized day:', day);
+        continue;
+      }
+      items.push({ day, hash, mark, text });
+    }
+    if (!items.length) return;
+    sending = drain(items, generation, monitorBaseEndpoint() + '/data')
+      .catch(error => console.warn('[DayBackup] send failed:', error && error.name))
+      .finally(() => { sending = null; });
+  }
+
+  async function drain(items, startedAt, url) {
+    for (let i = 0; i < items.length; i++) {
+      if (i > 0) await new Promise(resolve => setTimeout(resolve, GAP_MS));
+      if (startedAt !== generation || !supported || Date.now() < pausedUntil || _demoMode
+          || Persist.failedReads.has('backups')) { pending = true; return; }
+      const item = items[i];
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : null;
+      let status = 0;
+      try {
+        const response = await fetch(url, { method:'POST', headers:{ 'Content-Type':'text/plain' }, body:item.text,
+          ...(controller ? { signal:controller.signal } : {}) });
+        status = response.status;
+      } catch (_) {
+        status = 0;
+      } finally { if (timer) clearTimeout(timer); }
+      item.text = '';                      // 送った本文は手放す
+      if (startedAt !== generation) return;
+      if (status === 200) have[item.day] = item.hash;
+      else if (status === 409) refused.set(item.day, item.mark);
+      else if (status === 413) skipped.add(item.day);
+      else if (status === 401) pausedUntil = Date.now() + PAUSE_MS;
+      else if (status === 400) supported = false;   // 古い Worker。次に dataHave が dayBackups を返すまで送らない
+      else failedUntil.set(item.day, Date.now() + PAUSE_MS);   // この日は1時間あけて、次の日へ進む
+    }
+  }
+
+  /* 送信中の分が終わるまで待つ */
+  function settled() { return sending || Promise.resolve(); }
+
+  return { consider, due, setHave, reset, settled };
+})();
+
+/* ---------------------------------------------------------------- クラウドから戻す ---------------------------------------------------------------- */
+const DAY_RESTORE_NO_CLOUD = 'クラウドに控えがありません。運営者へ連絡してください';
+const DAY_RESTORE_OFFLINE = 'クラウドから受け取れませんでした。何も変えていません。Wi-Fiを確かめて、もう一度押してください。';
+let _dayRestoreBusy = false;
+
+async function restoreDaysFromCloud() {
+  if (_dayRestoreBusy) return false;
+  _dayRestoreBusy = true;
+  try { return await _dayRestoreRun(); }
+  catch (error) {
+    console.error('[DayBackup] restore failed:', error && error.name);
+    await appAlert('戻せませんでした。何も変えていません。運営者へ連絡してください。');
+    return false;
+  }
+  finally { _dayRestoreBusy = false; }
+}
+
+async function _dayRestorePost(body) {
+  const controller = typeof AbortController === 'function' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), 30000) : null;
+  try {
+    const response = await fetch(monitorBaseEndpoint() + '/restore-days', {
+      method:'POST', headers:{ 'Content-Type':'text/plain' }, body:JSON.stringify(body),
+      ...(controller ? { signal:controller.signal } : {}),
+    });
+    // 本文が JSON でない返事（回線のログイン画面など）は data:null。呼び出し側は通信の失敗として扱う
+    try { return { status:response.status, data:await response.json() }; }
+    catch (error) {
+      if (error && error.name === 'SyntaxError') return { status:response.status, data:null };
+      throw error;
+    }
+  } catch (_) {
+    return { status:0, data:null };
+  } finally { if (timer) clearTimeout(timer); }
+}
+
+/* クラウドの控えと「消えた営業日の控え」（過去の営業日が読めない間に営業終了した日。今日の分も入れる。控えは消さない）を合わせる。
+   day → { time, text }。同じ日は savedAt の新しい方（同じならクラウド）。text は backups に入れる1日ぶんの JSON */
+function _dayRestoreMerge(cloud) {
+  const merged = new Map(cloud);
+  const recovery = Persist.failedReads.has('recovery') ? [] : loadRecovery();
+  (Array.isArray(recovery) ? recovery : []).forEach(entry => {
+    if (!entry || entry.reason !== 'backupsUnwritable' || !/^\d{8}$/.test(entry.dayKey)) return;
+    const { reason, archivedAt, archivedAtIso, ...snap } = entry;
+    const time = _snapSavedTime(snap);
+    const current = merged.get(snap.dayKey);
+    if (!current || time > current.time) merged.set(snap.dayKey, { time, text:JSON.stringify(snap) });
+  });
+  return merged;
+}
+
+function _dayRestoreNewest(keys) { return Array.from(keys).sort((a, b) => b.localeCompare(a)).slice(0, BACKUP_MAX); }
+
+/* 1日ぶんの返事を見分ける。
+   snap＝使える ／ 'skip'＝この店の Worker の返事として読めたが、その日の中身（日付・形・ハッシュ）が合わないか、本体が無い（その日だけ飛ばす）
+   ／ 'abort'＝それ以外（通信の失敗、JSON でない返事、店の番号が合わない返事。全体を中止する） */
+function _dayRestoreJudge(got, shopId, day) {
+  if (got.status === 404) return got.data?.error === 'no_backup' ? 'skip' : 'abort';
+  const data = got.data;
+  if (got.status !== 200 || !data || data.shopId !== shopId) return 'abort';
+  const dataset = data.dataset;
+  if (dataset?.shopId && dataset.shopId !== shopId) return 'abort';
+  const snap = dataset?.data;
+  if (dataset?.kind !== 'dayBackup' || snap?.dayKey !== day || !Array.isArray(snap.rows) || ownerDatasetHash(snap) !== dataset.hash) return 'skip';
+  return snap;
+}
+
+function _dayRestoreLabel(day) { return Number(day.slice(4, 6)) + '月' + Number(day.slice(6, 8)) + '日'; }
+
+async function _dayRestoreRun() {
+  // 過去の営業日が読めている時は何もしない
+  if (!backupsUnreadable()) return false;
+  const blocked = () => _demoMode || !!Persist.writeBlockedReason || UsbStore._fenced || !UsbStore.active || !UsbStore._dirHandle;
+  if (blocked()) {
+    await appAlert(_demoMode ? 'デモモード中は戻せません。' : 'この状態では戻した内容を保存できないため、戻さずに止めました。運営者へ連絡してください。');
+    return false;
+  }
+  const shopId = cfg.monitorShopId || '';
+  const shopKey = monitorShopKeyForSend(shopId);
+  if (!shopKey || !monitorBaseEndpoint()) { await appAlert(DAY_RESTORE_NO_CLOUD); return false; }
+  const dir = UsbStore._dirHandle;
+  const cache = UsbStore.cache;
+  const rev = UsbStore._rev.backups || 0;
+  const brokenRaw = UsbStore.readSync('backups');
+  const excluded = [getBizDayKey()];
+  if (state.rows.length) excluded.push(getLoadedDayKey());   // 画面で開いている日は、営業終了で保存される
+
+  const list = await _dayRestorePost({ shopId, shopKey });
+  if (list.status === 401) { await appAlert(DAY_RESTORE_NO_CLOUD); return false; }
+  if (list.status !== 200 || list.data?.shopId !== shopId || !Array.isArray(list.data.days)) { await appAlert(DAY_RESTORE_OFFLINE); return false; }
+  const cloudDays = list.data.days.map(item => item && item.day)
+    .filter(day => /^\d{8}$/.test(day) && !excluded.includes(day));
+  if (!cloudDays.length) { await appAlert(DAY_RESTORE_NO_CLOUD); return false; }
+
+  const planned = _dayRestoreNewest(_dayRestoreMerge(new Map(cloudDays.map(day => [day, { time:0, text:'' }]))).keys());
+  const newest = planned[0];
+  const approved = await appConfirm(
+    'クラウドの控えから過去の営業日を作り直します（' + planned.length + '日分、いちばん新しい日 ' + _dayRestoreLabel(newest) + '）。今の壊れたファイルは別の名前で残します',
+    { danger:true }
+  );
+  if (!approved) return false;
+
+  // 1日ずつ受け取る（全日を1つの返事にすると、受け取りの文字列・解析後の中身が一度に積み上がる）
+  const cloud = new Map();
+  const failed = [];                    // 受け取れたが中身が合わなかった日
+  const wanted = _dayRestoreNewest(cloudDays);
+  for (let i = 0; i < wanted.length; i++) {
+    const day = wanted[i];
+    let result = 'abort';
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const got = await _dayRestorePost({ shopId, shopKey, day });
+      result = _dayRestoreJudge(got, shopId, day);
+      if (typeof result !== 'string' || (got.status >= 400 && got.status < 500 && got.status !== 404)) break;
+    }
+    if (result === 'abort') { await appAlert(DAY_RESTORE_OFFLINE); return false; }
+    if (result === 'skip') failed.push(day);
+    else cloud.set(day, { time:_snapSavedTime(result), text:JSON.stringify(result) });
+    if ((i + 1) % 10 === 0 && typeof showToast === 'function') showToast('クラウドから受け取っています… ' + (i + 1) + ' / ' + wanted.length);
+  }
+  if (!_dayRestoreMerge(cloud).size) {
+    await appAlert('戻せる日がありませんでした。何も変えていません。運営者へ連絡してください。');
+    return false;
+  }
+
+  // 受け取っている間・書いている間に、取り込み・保存先の切り替え・別タブへの譲渡などで状況が変わったら書かない
+  const unchanged = () => !blocked() && backupsUnreadable() && UsbStore._dirHandle === dir && UsbStore.cache === cache
+    && (UsbStore._rev.backups || 0) === rev && UsbStore.readSync('backups') === brokenRaw && cfg.monitorShopId === shopId;
+  if (!unchanged() || !(await UsbStore._checkOwnershipBeforeFlush())) { await appAlert('状況が変わったため、何も変えずに止めました。もう一度お試しください。'); return false; }
+
+  // 壊れたファイルを別の名前で残す。残せなければ何も書かない
+  let kept;
+  try { kept = await _dayRestoreKeepBroken(dir, brokenRaw); }
+  catch (error) {
+    console.error('[DayBackup] keeping broken file failed:', error && error.name);
+    await appAlert('今の壊れたファイルを別の名前で残せなかったため、何も変えずに中止しました。保存先の空き容量を確かめて、運営者へ連絡してください。');
+    return false;
+  }
+  if (kept.readable) {
+    await appAlert('保存先の過去の営業日のファイルは読める状態です。何も変えていません。アプリを開き直してください。');
+    return false;
+  }
+  if (!unchanged()) { await appAlert('状況が変わったため、何も変えずに止めました。もう一度お試しください。'); return false; }
+
+  // 書く。ディスクに書けて読み返せるまで、メモリの中身と書き込み止めは変えない
+  const recoveryRaw = UsbStore.readSync('recovery');
+  let merged = _dayRestoreMerge(cloud);
+  let days = _dayRestoreNewest(merged.keys());
+  const raw = '[' + days.map(day => merged.get(day).text).join(',') + ']';
+  cloud.clear();                        // 1日ずつの文字列は、つないだら手放す（書いて読み返す分のメモリを空ける）
+  merged.clear();
+  const commit = () => {
+    UsbStore.cache.backups = raw;
+    UsbStore._rev.backups = rev + 1;
+    UsbStore._dirty.delete('backups');
+    Persist.unlock('backups');
+  };
+  let written;
+  try { written = await _dayRestoreWrite(dir, raw, kept.name, unchanged, commit); }
+  catch (error) {
+    console.error('[DayBackup] writing restored days failed:', error && error.name);
+    await appAlert('過去の営業日を書き込めませんでした。壊れたファイルは ' + kept.name + ' に残してあります。運営者へ連絡してください。');
+    return false;
+  }
+  if (!written) {
+    // 途中で変わった中身（取り込みなど）がメモリにある。ディスクもそれに合わせ直す
+    if (UsbStore._dirHandle === dir && !UsbStore._fenced && UsbStore.readSync('backups') !== brokenRaw && UsbStore.readSync('backups') !== null) {
+      UsbStore._dirty.add('backups');
+      UsbStore._scheduleFlush();
+    }
+    await appAlert('戻している間に保存データが変わったため、上書きせずに中止しました。壊れたファイルは ' + kept.name + ' に残してあります。');
+    return false;
+  }
+  // 書いている間に営業終了した日は「消えた営業日の控え」に入るので、合わせ直す
+  if (UsbStore.readSync('recovery') !== recoveryRaw) {
+    const current = new Map(loadBackups().map(snap => [snap.dayKey, { time:_snapSavedTime(snap), text:JSON.stringify(snap) }]));
+    merged = _dayRestoreMerge(current);
+    days = _dayRestoreNewest(merged.keys());
+    Persist.write('backups', days.map(day => JSON.parse(merged.get(day).text)));
+  }
+
+  if (typeof renderReportPanel === 'function') renderReportPanel();
+  if (typeof renderPastSidebar === 'function') renderPastSidebar();
+  const lost = failed.filter(day => !days.includes(day));   // 営業終了の控えで埋まった日は数えない
+  await appAlert(days.length + '日分を戻しました' + (lost.length
+    ? '\n\n' + (lost.length <= 5 ? lost.map(_dayRestoreLabel).join('、') : lost.length + '日分') + 'は戻せませんでした。' : ''));
+  return true;
+}
+
+/* 壊れた backups.json を backups.broken-<日時>.json へ中身のまま写し、読み返して確かめる。
+   戻り値: { readable:true }＝ディスクのファイルは読める（何もしない） ／ { name }＝残せた。残せなければ例外 */
+async function _dayRestoreKeepBroken(dir, cachedRaw) {
+  let source;
+  try { source = await (await dir.getFileHandle(UsbStore.FILES.backups)).getFile(); }
+  catch (error) {
+    if (!error || error.name !== 'NotFoundError' || !cachedRaw) throw error;
+    source = new Blob([cachedRaw]);
+  }
+  try {
+    const value = JSON.parse(await source.text());   // 0バイトは読めない扱い
+    if (value === null || Array.isArray(value)) return { readable:true };
+  } catch (_) {}
+  const pad = number => String(number).padStart(2, '0');
+  const now = new Date();
+  const stamp = '' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate()) + '-' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+  let name = '';
+  for (let n = 1; !name; n++) {
+    const candidate = 'backups.broken-' + stamp + (n > 1 ? '-' + n : '') + '.json';
+    try { await dir.getFileHandle(candidate); }
+    catch (error) {
+      if (!error || error.name !== 'NotFoundError') throw error;
+      name = candidate;
+    }
+  }
+  try {
+    const handle = await dir.getFileHandle(name, { create:true });
+    const writable = await handle.createWritable();
+    await writable.write(source);
+    await writable.close();
+    const copy = await handle.getFile();
+    if (copy.size !== source.size) throw new Error('size mismatch');
+    for (let at = 0; at < source.size; at += 1048576) {
+      const a = new Uint8Array(await source.slice(at, at + 1048576).arrayBuffer());
+      const b = new Uint8Array(await copy.slice(at, at + 1048576).arrayBuffer());
+      if (a.length !== b.length || a.some((byte, i) => byte !== b[i])) throw new Error('content mismatch');
+    }
+  } catch (error) {
+    try { await dir.removeEntry(name); } catch (_) {}   // 今作った写しだけを消す
+    throw error;
+  }
+  return { name };
+}
+
+/* 作り直した中身を backups.json へ書いて読み返す。閉じる前の失敗では元のファイルは変わらない。
+   閉じた後の読み返しで違っていたら、残した写しから元の中身へ戻す。
+   ふだんの書き込み（UsbStore.flush）と同じ順番待ちに並び、重ならないようにする。
+   戻り値: true＝書けてメモリにも反映した ／ false＝途中で状況が変わったのでメモリには反映しない。書けなければ例外 */
+function _dayRestoreWrite(dir, raw, brokenName, unchanged, commit) {
+  const run = async () => {
+    if (!(await UsbStore._checkOwnershipBeforeFlush())) return false;
+    const handle = await dir.getFileHandle(UsbStore.FILES.backups, { create:true });
+    const writable = await handle.createWritable();
+    try {
+      await writable.write(raw);
+      if (!unchanged()) { await writable.abort(); return false; }
+      await writable.close();
+    } catch (error) {
+      try { await writable.abort(); } catch (_) {}
+      throw error;
+    }
+    try {
+      if ((await (await handle.getFile()).text()) !== raw) throw new Error('verification failed');
+    } catch (error) {
+      const original = await (await dir.getFileHandle(brokenName)).getFile();
+      const back = await handle.createWritable();
+      await back.write(original);
+      await back.close();
+      throw error;
+    }
+    if (!unchanged()) return false;
+    commit();
+    return true;
+  };
+  const result = (UsbStore._flushChain || Promise.resolve()).then(run, run);
+  UsbStore._flushChain = result.catch(() => {});
+  return result;
+}
 /* ================================================================
    POS セット入力スピナー画面（オーダー画面のセットカテゴリ）
 ================================================================ */
@@ -27043,7 +27730,7 @@ function _reportNavHtml(period, hasDailyClose = true) {
     : [['report-range-overview','期間概要'],['report-range-days','日別一覧']];
   const items = labels.filter(([id]) => id !== 'daily-close-host' || hasDailyClose).map(([id,label]) => `<a href="#${id}" aria-label="${label}へ移動" onclick="_reportNavActivate(this,event)">${label}</a>`).join('');
   // 過去の営業日（backups）が読めない間は、下の2つのボタンは役に立たない。メニューの上に案内を出す
-  const unreadable = backupsUnreadable() ? `<p class="report-data-notice" role="status">${BACKUPS_UNREADABLE_NOTICE}</p>` : '';
+  const unreadable = backupsUnreadable() ? `<p class="report-data-notice" role="status">${BACKUPS_UNREADABLE_NOTICE}</p><button type="button" class="btn" style="margin-top:8px" onclick="restoreDaysFromCloud()">☁ クラウドから戻す</button>` : '';
   // 初めての人にも分かるよう、やりたいことの名前で常に見せる（2026-11-05 オーナー「初見じゃわかんない」）。
   // 営業中のリストを過去の日で置き換える「読み込み」と削除は、設定 → データ・システムへ移した。
   return `<nav class="report-nav" aria-label="集計内メニュー"><div class="report-nav-links">${items}</div>${unreadable}<div class="report-data-tools"><div class="report-data-actions"><button type="button" onclick="showNewDayModal()"><span>＋ 過去の日を入力する</span><small>入れ忘れた日・紙のリストを後から入れる</small></button><button type="button" onclick="showRecoveryModal()"><span>🔧 消えた日を戻す</span><small>リストが消えた・0人になった日を元に戻す（データ復旧）</small></button></div></div></nav>`;
@@ -27913,7 +28600,7 @@ async function reportEndBusinessDay() {
   // 過去の営業日（backups）へ、書けなければ「消えた営業日の控え」へ今日の分を残してから空にする。
   // どちらにも残せない時は、リストを空にしない（ボーイの操作は変えず、保存できた時の画面・手順は今まで通り）
   let saved = false;
-  try { saved = saveDayForClose(getLoadedDayKey()); } catch (_) {}
+  try { saved = saveDayForClose(getLoadedDayKey(), !lockedBefore); } catch (_) {}
   if (!saved) {
     // 見送った時は、この操作で掛けた日次締めのロックを外す（押す前から掛かっていた時は残す）。
     // 掛けたままだと集計のボタンが「営業終了を取り消す」だけになり、営業終了の入口が無くなる
@@ -27966,7 +28653,30 @@ async function reportReopenBusinessDay() {
     showToast('営業終了時点のバックアップが見つかりません');
     return;
   }
+  const reopenKey = getLoadedDayKey();
   if (!(await appConfirm('営業終了を取り消しますか？\n・日次締めのロックを解除します\n・リスト表を営業終了時点の状態に復元します\n（現在のリスト表の内容は置き換わります）', { danger: true }))) return;
+  // 確認を出している間に営業日が変わったら、聞いた日とは違う日を戻すことになるので、やめる（営業終了と同じ）
+  if (getLoadedDayKey() !== reopenKey) {
+    showToast('確認の間に営業日が変わったので、営業終了は取り消しませんでした', 6000);
+    try { renderReportPanel(); } catch (_) {}
+    return;
+  }
+  // 置き換える今の行に、控えに無い伝票があれば「消えた営業日の控え」へ残す。残せない時は取り消さない
+  const rowKey = r => r.id + '|' + r.gid + '|' + (Number(r.slipNo) || 0);
+  const inSnap = new Set((snap.rows || []).map(rowKey));
+  let setAside = false;
+  if ((state.rows || []).some(r => !inSnap.has(rowKey(r)))) {
+    try {
+      const rec = loadRecovery();
+      rec.unshift({ ..._daySnapFromState(getLoadedDayKey()), ...savedStamp('archivedAt'), reason: 'reopenReplaced' });
+      while (rec.length > RECOVERY_MAX) rec.pop();
+      setAside = saveRecovery(rec) === true;
+    } catch (_) {}
+    if (!setAside) {
+      await appAlert('今の伝票を保存できないため、営業終了は取り消しませんでした。オーナーへ連絡してください。');
+      return;
+    }
+  }
   dailyCloseUnlockNow();
   applySnapshot(snap);
   // 取り消しは ↩ で戻さない。↩ はリストだけ空に戻し、日次締めのロックは外れたまま残るので、
@@ -27979,7 +28689,7 @@ async function reportReopenBusinessDay() {
     saveState();
     try { updateClock(); } catch (_) {}
   }
-  showToast('↩ 営業終了を取り消しました');
+  showToast(setAside ? '↩ 営業終了を取り消しました（入っていた伝票は『消えた営業日の控え』に保存しました）' : '↩ 営業終了を取り消しました', setAside ? 6000 : undefined);
 }
 
 /* 日払い（社交）は時給マスタと違い「その日の手入力」のため凍結の保護対象にしない。
@@ -29971,10 +30681,12 @@ function _posOeRowsHtmlCore(orders, seatSet, row) {
     </tr>`).join('');
   // 退席（誰が退席したか）を削除可能な行で出す。誤操作の訂正用。
   const _depCasts = (typeof _posDepartedCasts === 'function' && row) ? _posDepartedCasts(row) : [];
+  const _depFirst = row && (state.rows.find(r => r.gid === row.gid && r.isFirst) || row);
+  const _depNames = _depCasts.length ? _posDepartureEntries(_depFirst).reduce((map, e) => map.set(e.di, [e.cast, ...e.also].join('・')), new Map()) : new Map();
   html += _depCasts.map((c, di) => `
     <tr>
       <td style="padding:10px 6px 10px 14px;text-align:center;color:var(--tx3);user-select:none">🚪</td>
-      <td style="padding:10px 14px;font-weight:700;color:var(--tx)">退席${c ? '：' + escHtml(c) : '（フリー）'}<span style="color:var(--tx3);font-size:11px;font-weight:400;margin-left:8px">延長席数−1</span></td>
+      <td style="padding:10px 14px;font-weight:700;color:var(--tx)">退席${c ? '：' + escHtml(_depNames.get(di) || c) : '（フリー）'}<span style="color:var(--tx3);font-size:11px;font-weight:400;margin-left:8px">延長席数−1</span></td>
       <td style="padding:10px 14px;text-align:center;color:var(--tx2)">—</td>
       <td style="padding:10px 14px;text-align:right;font-family:var(--mono);color:var(--tx3)">¥0</td>
       <td style="padding:10px 14px;text-align:center;white-space:nowrap">
@@ -30091,10 +30803,14 @@ async function posOrderEditRemoveDeparted(di) {
   const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
   if (!Array.isArray(first.departedCasts) || first.departedCasts[di] == null) return;
   const c = first.departedCasts[di];
-  if (!(await appConfirm(`退席${c ? '「' + c + '」' : '（フリー）'}を取り消しますか？`))) return;
+  const entry = c ? _posDepartureEntries(first).find(e => e.di === di) : null;
+  if (!(await appConfirm(`退席${c ? '「' + [c, ...(entry?.also || [])].join('・') + '」' : '（フリー）'}を取り消しますか？`))) return;
   pushUndo('退席の取り消し');
-  _posRemoveFreeDepartedAt(first, di); // 指名なしの退席なら、選んだお客様の行の対応も外す
-  first.departedCasts.splice(di, 1);
+  if (c) _posRemoveDeparture(first, di);   // 同じお客様の指名（also）も一緒に外れる
+  else {
+    _posRemoveFreeDepartedAt(first, di); // 指名なしの退席なら、選んだお客様の行の対応も外す
+    first.departedCasts.splice(di, 1);
+  }
   saveState(); renderTable(); renderPOSPanel(); _posOeRerender();
 }
 
@@ -30200,7 +30916,7 @@ function _posExtTrial(row, extMin, trialCasts = [], extIdx) {
   // 同一キャストは名前で重複排除し、各キャストの実効タイプで1回だけ課金する。
   // ※フリー客が延長確認時に卓の子を指名した（延指）場合も、ここで場内扱いの延長指名料が乗る。
   const _castType = {};
-  const _depSet = new Set((typeof _posDepartedCasts === 'function' ? _posDepartedCasts(row) : []).filter(Boolean));
+  const _depSet = typeof _posStoppedCasts === 'function' ? _posStoppedCasts(row) : new Set();
   const _bump = (cast, type) => {
     if (!type) return;
     if (cast && (_depSet.has(cast) || _posDesignationStop(row, cast))) return; // 退席・指名解除は今後分のみ対象外
@@ -30226,15 +30942,14 @@ function _posExtTrial(row, extMin, trialCasts = [], extIdx) {
   // 仮の指名は次の延長分だけに適用する。現在の指名・注文・calcBillの起点は変更しない。
   trialCasts.forEach(cast => { if (cast) _bump(cast, 'enchoshimei'); });
   const seatCount = (typeof _posExtSeats === 'function') ? _posExtSeats(row) : Math.max(1, row.gcount || 1);
-  // 延長指名料：席数ぶん or 延長1回ぶん（設定）。延長基本料：席数ぶん or 卓単位（設定）。
-  const _feeSeatMul = cfg.extFeePerSeat ? seatCount : 1;
+  // 延長指名料：指名1人につき延長1回ぶん（人数は掛けない。延長を押した時の自動追加と同じ）。延長基本料：席数ぶん or 卓単位（設定）。
   // 延長試算モーダルのチップでOFFにした子（row.extTrialExclude＝名前）は、その子の延長指名料を案内から外す。
   // ＋付けなど「延長指名料を取らない子」を現場がその場で外すための仕組み。精算には影響しない（2026-09-19 ギャルサークル）。
   if (Array.isArray(row.extTrialExclude) && row.extTrialExclude.length) {
     const ex = new Set(row.extTrialExclude);
     Object.keys(_castType).forEach(k => { if (ex.has(k)) delete _castType[k]; });
   }
-  Object.values(_castType).forEach(type => { enchoshimeiExtra += _ef2(type) * _feeSeatMul; });
+  Object.values(_castType).forEach(type => { enchoshimeiExtra += _ef2(type); });
 
   // 延長基本料：今回追加する1ラウンドぶんの「課金席数 × 単価」。席数按分は実精算 _posExtBaseTotal と同一式。
   // 既存ラウンドぶんの延長基本料は calcBill(row).subtotal に全席ぶん込み（_posExtBaseTotal）なので、
@@ -30253,7 +30968,7 @@ function _posExtTrial(row, extMin, trialCasts = [], extIdx) {
     let vipPart = 0;
     if (_vipGuestRowInPlay(row)) {
       if (cfg.extBasePerSeat !== false) vipPart += extPrice;   // 延長の基本料のVIPのお客様の1席分
-      Object.keys(_castType).forEach(cast => { if (!cast.startsWith('__') && posVipGuestCastSide(row, cast) === 'vip') vipPart += _ef2(_castType[cast]) * _feeSeatMul; });
+      Object.keys(_castType).forEach(cast => { if (!cast.startsWith('__') && posVipGuestCastSide(row, cast) === 'vip') vipPart += _ef2(_castType[cast]); });
     }
     vipPart += vipFeeExtra;   // 退席していれば vipFeeExtIncrement が0
     extraTaxable = { before: extraTaxable - vipPart, after: vipPart };
@@ -30340,7 +31055,7 @@ function _posExtTrialFeeCasts(row) {
     return extShimeiFeeAmount(t, idx);   // 金額は料金マスター（実際の請求と同じ）
   };
   const castOf = o => { const n = o.name || ''; const i = n.indexOf(':'); return i >= 0 ? n.slice(i + 1) : ''; };
-  const departed = new Set((typeof _posDepartedCasts === 'function' ? _posDepartedCasts(row) : []).filter(Boolean));
+  const departed = typeof _posStoppedCasts === 'function' ? _posStoppedCasts(row) : new Set();
   const types = {};
   const bump = (cast, type) => {
     if (!cast || !type) return;
@@ -31703,7 +32418,7 @@ function _extComparisonCandidates(row) {
   const group = (state.rows || []).filter(r => String(r.gid) === String(row.gid))
     .sort((a, b) => (a.gidx || 0) - (b.gidx || 0));
   const rows = group.length ? group : [row];
-  const departed = new Set(_posDepartedCasts(row).filter(Boolean));
+  const departed = _posStoppedCasts(row);
   const designated = new Set(rows.flatMap(r => _posTableDesignations(_extComparisonRow(r))).map(d => d.cast));
   const result = [];
   rows.forEach((r, index) => {
@@ -31756,7 +32471,7 @@ function _extComparisonAmounts(sourceRow, casts) {
 
 /* この卓に指名が付いているか（比較表の見出しを「指名追加なし／フリー継続」のどちらにするか） */
 function _extComparisonHasDesignation(row) {
-  const departed = new Set(_posDepartedCasts(row));
+  const departed = _posStoppedCasts(row);
   return _posTableDesignations(_extComparisonRow(row)).some(d => !departed.has(d.cast))
     || (state.rows || []).some(r => String(r.gid) === String(row.gid) && _baseMainType(r.mainType) !== 'free' && !r.settled);
 }
@@ -31823,7 +32538,6 @@ function _posOpenExtComparison(row) {
     + candidates.map((c, index) => '<label style="display:flex;align-items:center;gap:8px;min-height:44px;overflow-wrap:anywhere"><input type="checkbox" data-target="' + index + '"' + (autoSelect ? ' checked' : '') + '>' + escHtml(c.label) + '</label>').join('')
     + '</fieldset><div style="font-size:12px;color:var(--tx2);margin-bottom:12px">'
     + '案内のみ。実際の指名・注文は別途登録してください。'
-    + (cfg.extFeePerSeat ? '<br>店舗設定：指名1人につき在席' + _posExtSeats(row) + '名分の延長指名料。' : '')
     + '</div><div data-ext-groups></div><div data-preview></div><div data-hint role="status" style="padding:8px 0;font-size:12px;color:var(--tx2)"></div>'
     + '<div class="pos-co-actions" style="margin-top:12px;position:sticky;bottom:0;padding:8px 0;background:var(--bg)">'
     + '<button type="button" class="pos-co-btn cash" data-action="print">' + printOrShowLabel('🖨️ 案内を印刷', '案内を画面に出す') + '</button>'
@@ -32179,7 +32893,7 @@ function renderPastSidebar() {
       // 出勤キャスト一覧（timetableSnapのclockInsから、またはactiveCastsから）
       const onDutyCasts = _getPastDutyCasts(snap);
       const castPreview = onDutyCasts.length
-        ? `<div style="font-size:10px;color:var(--tx3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${onDutyCasts.join('・')}">👤 ${onDutyCasts.join('・')}</div>`
+        ? `<div style="font-size:10px;color:var(--tx3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis" title="${escAttr(escHtml(onDutyCasts.join('・')))}">👤 ${escHtml(onDutyCasts.join('・'))}</div>`
         : '';
       html += `<div class="past-day-item${active?' active':''}" onclick="selectPastDay('${snap.dayKey}')">
         <div class="day-label">${label}</div>
@@ -33023,8 +33737,8 @@ function showNewDayModal() {
   const old = document.getElementById('new-day-modal');
   if (old) old.remove();
   // 「過去の日」なので、前の営業日を初期値と上限にする（今日の分は営業中のリストで入れる。2026-11-05）
-  const day = new Date();
-  if (day.getHours() < getBizDayBoundaryHour()) day.setDate(day.getDate() - 1);
+  const live = getBizDayKey();   // 「今日だけ延長」の間は、延長している日が今日
+  const day = new Date(+live.slice(0, 4), +live.slice(4, 6) - 1, +live.slice(6, 8));
   day.setDate(day.getDate() - 1);
   const lastStr = `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;
   const modal = document.createElement('div');
@@ -34135,10 +34849,6 @@ function renderSettingsPanel() {
             </label>
             <button type="button" class="settings-ext-rule-edit" onclick="extMappingOpen(this)" aria-haspopup="dialog"><span>追加項目を設定</span><span aria-hidden="true">›</span></button>
           </div>
-          <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px">
-            <input type="checkbox" id="cfg-extFeePerSeat" ${cfg.extFeePerSeat ? 'checked' : ''} style="margin-top:2px">
-            <div><b>延長指名料を人数ぶん取る</b><div style="font-size:11px;color:var(--tx3)">ON: 指名1人につき人数ぶん／OFF: 延長1回につき1人分（おすすめ）。空場内の上乗せと延長のご案内の金額に効きます。延長を押して自動で入る指名料には効きません</div></div>
-          </label>
           <label style="display:flex;align-items:flex-start;gap:8px;cursor:pointer;font-size:13px">
             <input type="checkbox" id="cfg-doubanAsHonshimeiExt" ${cfg.doubanAsHonshimeiExt !== false ? 'checked' : ''} style="margin-top:2px">
             <div><b>同伴を本指名として延長指名料を取る</b><div style="font-size:11px;color:var(--tx3)">OFF: 同伴のお客様には延長指名料を取らない</div></div>
@@ -35751,7 +36461,6 @@ async function applySettings() {
   // 延長・課金の店ルール
   const extAutoShimeiFee    = !!(get('cfg-extAutoShimeiFee')?.checked);
   const extBasePerSeat      = !!(get('cfg-extBasePerSeat')?.checked);
-  const extFeePerSeat       = !!(get('cfg-extFeePerSeat')?.checked);
   const doubanAsHonshimeiExt = !!(get('cfg-doubanAsHonshimeiExt')?.checked);
   const modoriHonshimeiAggValue = get('cfg-modoriHonshimeiAgg')?.value;
   const modoriHonshimeiAgg = ['honen','honshimei','none'].includes(modoriHonshimeiAggValue) ? modoriHonshimeiAggValue : 'honen';
@@ -35924,7 +36633,7 @@ async function applySettings() {
     extFeeHonshimeiAmt, extFeeJounaiAmt, extFeeEnchoshimeiAmt,
     extFeeHonshimeiAmts, extFeeJounaiAmts, extFeeEnchoshimeiAmts,
     extFeeOnHonshimei, extFeeOnJounai, extFeeOnEnchoshimei, extPrices, extPosHiddenRows, extPosByRow, extNames,
-    extAutoShimeiFee, extBasePerSeat, extFeePerSeat, doubanAsHonshimeiExt, modoriHonshimeiAgg, modoriEnchoshimeiAgg,
+    extAutoShimeiFee, extBasePerSeat, doubanAsHonshimeiExt, modoriHonshimeiAgg, modoriEnchoshimeiAgg,
     taxRate, taxRound, discountAfterTax, cardFeeRate, cardFeeRound, advanceFeeCredit, tillFloat, dailyClosePreset,
     posKeepTableAfterCheckout,
     receiptPrinterOff, receiptPaperWidth, screenSlipTotalOnly,
@@ -38839,6 +39548,13 @@ function importableData(data) {
   Object.entries(STORAGE_LEDGER).forEach(([name, entry]) => {
     if (entry.import === 'raw') out[name] = data?.[name] ?? null;
   });
+  // 「今日だけ延長」の印は、読み込んだファイル（別の日・別の店）から持ち込まない
+  if (out.listState) {
+    try {
+      const list = JSON.parse(out.listState);
+      if (list && list.bizExtension !== undefined) { delete list.bizExtension; out.listState = JSON.stringify(list); }
+    } catch (_) {}
+  }
   const importedTheme = typeof resolveImportedTheme === 'function' ? resolveImportedTheme(data?.theme) : null;
   if (importedTheme) {
     out.theme = JSON.stringify(importedTheme);
@@ -38864,7 +39580,9 @@ function reloadAfterImport() {
   if (typeof slipPricingReload === 'function') slipPricingReload();   // 精算時の料金設定の控えも入れ替わったので読み直す（15）
   loadCfg();
   migrateDailyClosePreset();
-  loadState();
+  const ownExtension = activeBizExtension();
+  loadState({ bizExtension: ownExtension });
+  if (ownExtension) saveState();
   if (state._restoredFromKey && !state._loadedPastOn && keepLoadedOn) state._loadedPastOn = keepLoadedOn;
   migrateShimeiExtModel();
   ensureShopId();
@@ -40035,8 +40753,14 @@ function roundClockOut(hhmm) {
 function calcWorkMinutes(inHHMM, outHHMM) {
   if (!inHHMM || !outHHMM) return 0;
   const inMin  = clockInToMin(roundClockIn(inHHMM));
-  const outMin = clockInToMin(roundClockOut(outHHMM));
+  let outMin = clockInToMin(roundClockOut(outHHMM));
   if (!isFinite(inMin) || !isFinite(outMin)) return 0;
+  // 17時以降に出勤して、12:00から「境い目の時刻＋4時間」ちょうどまで（遅くても17:59）に退勤した組は翌日の退勤
+  // （「今日だけ延長」で昼まで営業した時）。夕方の打ち間違いは翌日にしない
+  const rawIn = clockInToMin(inHHMM);
+  const rawOut = clockInToMin(outHHMM);
+  const nextDayEnd = Math.min((getBizDayBoundaryHour() + 4) * 60, 18 * 60 - 1);
+  if (rawIn >= 17 * 60 && rawOut >= 12 * 60 && rawOut <= nextDayEnd && rawOut < rawIn) outMin += 24 * 60;
   const diff = outMin - inMin;
   return diff > 0 ? diff : 0;
 }
@@ -41853,7 +42577,7 @@ function _receiptDoPrint(slipNo, dayKey) {
 function _ryoshuPrintModel(data, sourceOpts) {
   const opts = _ryoshuOpts(sourceOpts);
   // dayKey（YYYYMMDD）があれば、その営業日の日付。無ければ今までどおり今日の営業日
-  const dk = String(data.dayKey || '');
+  const dk = String(data.dayKey || getBizDayKey());   // 「今日だけ延長」の間も、延長している日の日付にする
   const d = /^\d{8}$/.test(dk) ? new Date(+dk.slice(0, 4), +dk.slice(4, 6) - 1, +dk.slice(6, 8)) : getBizDate();
   const dateStr = data.blankDate ? '　　年　　月　　日' : d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日';
   const name1 = cfg.receiptStoreName1 || '';
