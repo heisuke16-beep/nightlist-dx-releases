@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.141">
+<meta name="app-version" content="1.1.142">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -25108,8 +25108,9 @@ function computeReportAgg(settled) {
     //   役割は率バックと同じ _aggPercentRoleOf。同伴の子は、同伴バックの方式が 'honshimei'（本指名と同じ）のときだけ本指名の役割＝総取りの指名者になる
     //   （同伴が subtotal・net・percent・count の店では、同伴の子は総取りにならない）。
     // 総取りの指名者が1人以上いる伝票では、指名者でない実在のキャスト（枝）に、ドリンク・ショットのバック本数、場内・延指の本数、
-    //   メニューのバック額（折半の品を除く）を付けない。総取りの指名者本人も、ドリンク・ショットのバック本数とそのメニューのバック額は付けない
-    //   （本人のほかのバック＝本指名・同伴・本延の本数、ドリンク以外のメニューのバック額は今のまま）。総取りでない指名者は今のまま。
+    //   メニューのバック額（折半の品を除く）を付けない。総取りの指名者本人も、ドリンク・ショットのバック本数と、メニューのバック額（どの品でも。キャスト折半の品と、メニューで「折半」にした品＝marginBack を除く）は付けない
+    //   （シャンパンなどの代金は小計に入っていて、小計×率と二重になるため。2026-12-23 オーナー決定）。
+    //   本人のほかのバック＝本指名・同伴・本延の本数は今のまま。総取りでない指名者は今のまま。
     // 売上・指名売上・個人小計売上・ポイント・ドリンクの杯数の表示・手入力のバック・折半のSP・率バックの計算は変えない。
     const honshimeiTakesAllOn = cfg?.payrollHonshimeiBackMode === 'percent' && cfg?.payrollHonshimeiBackBase === 'subtotal';
     const takesAllNominators = new Set(honshimeiTakesAllOn ? Array.from(nominators).filter(c => _aggPercentRoleOf([r], c) === 'honshimei') : []);
@@ -25209,15 +25210,17 @@ function computeReportAgg(settled) {
       }
       const isNominator = !!cast && nominators.has(cast);
       // 総取り。売上・商品集計の杯数・ポイントは変えず、バック本数とメニューのバック額だけ除く。
-      //   枝＝ドリンク・ショットの本数、場内・延指の本数、どの品のメニューのバック額。総取りの指名者本人＝ドリンク・ショットの本数とそのメニューのバック額
+      //   枝＝ドリンク・ショットの本数、場内・延指の本数、どの品のメニューのバック額。総取りの指名者本人＝ドリンク・ショットの本数、メニューのバック額（「折半」にした品＝marginBack は今までどおり付く）
       const isBranch = isTakesAllBranch(cast);
-      const isBranchDrink = (isBranch || isTakesAllSelf(cast)) && isDrinkCat;
+      const isSelf = isTakesAllSelf(cast);
+      const isBranchDrink = (isBranch || isSelf) && isDrinkCat;
+      const noMenuBack = isBranch || isBranchDrink || (isSelf && o.marginBack !== true);
       const isBranchExt = isBranch && (o.category === 'jonai' || /^enshi/.test(o.category || ''));
       const productBack = _aggProductBack(o, isNominator);
       const rawPoint = Number(o.pt);
       const pointValue = cfg.pointsEnabled && Number.isFinite(rawPoint) ? ptHalfStep(rawPoint) : 0;
-      // メニューのバック額は、枝ならどの品でも、総取りの指名者本人ならドリンク・ショットだけ付けない（折半の品＝spSharesは今までどおり除外）
-      if (cast && !isExcludedDrinker && !o.spShares && productBack.amount > 0 && !isBranch && !isBranchDrink) {
+      // メニューのバック額は、総取りの伝票では枝にも指名者本人にも付けない（折半の品＝spSharesは今までどおり除外）
+      if (cast && !isExcludedDrinker && !o.spShares && productBack.amount > 0 && !noMenuBack) {
         prodBackByCast[cast] = (prodBackByCast[cast] || 0) + productBack.amount * qty;
       }
       if (cast && !isExcludedDrinker && !o.spShares && pointValue) {
@@ -35946,7 +35949,7 @@ function _payrollPercentBackSettingsHtml(num) {
   const shareNote = '同じ組に指名が複数いるときは折半します（集計の⚖で割合を変えた伝票は、その割合で分けます）。';
   // 3つ目（小計そのまま）は、本指名の節だけ総取り（2026-10-30 chuchu）の名前と説明に差し替える。同伴の節は小計そのまま（総取りにはならない）。
   const subtotalDefault = ['小計×率（小計そのまま）', '伝票の小計（税サ抜き）× 率。ドリンク・ボトル・シャンパンも引きません。' + shareNote];
-  const subtotalHonshimei = ['小計×率（本指名総取り）', '伝票の小計（税サ抜き）× 率。ドリンク・ボトル・シャンパンも引きません。本指名のいる伝票では、本指名本人にも、ほかのキャスト（場内・ヘルプ・フリー）にも、ドリンク・ショットのバックは付かず、ほかのキャストには場内指名のバックも付きません。その分は小計に入っていて、本指名のバックになるためです（本指名の総取り）。シャンパンなどのボトルは、折半の画面でお店が配ります。同伴の伝票は、同伴バックの設定で決まります。本指名も同伴もいない伝票（フリーだけ）は、今までどおり全員にバックが付きます。' + shareNote];
+  const subtotalHonshimei = ['小計×率（本指名総取り）', '伝票の小計（税サ抜き）× 率。ドリンク・ボトル・シャンパンも引きません。本指名のいる伝票では、本指名本人にも、ほかのキャスト（場内・ヘルプ・フリー）にも、ドリンク・ショット・シャンパンなどのバックは付かず、ほかのキャストには場内指名のバックも付きません。その分は小計に入っていて、本指名のバックになるためです（本指名の総取り）。ボトル・ショットを「折半」にしたときだけは、折半の金額がそのまま付きます（本指名の子に配ると、小計の率と二重になります）。同伴の伝票は、同伴バックの設定で決まります。本指名も同伴もいない伝票（フリーだけ）は、今までどおり全員にバックが付きます。' + shareNote];
   // 同伴の4択目: 同伴の伝票も本指名と同じに扱い（本指名の方式・率・総取り）、同伴バック（本数×単価）も付ける
   const douhanSameAsHonshimei = ['本指名と同じ（同伴バックも付く）', '同伴の伝票も、本指名の伝票と同じに扱います。同伴の子には、本指名バック（上の本指名の欄の方式と率。「小計×率（本指名総取り）」なら総取りも同じ）と、同伴バック（キャストの単価・既定バックの「同伴」× 回数。例: 1回 2,000円）の両方が付きます。本指名と同伴が同じ伝票にいるときは、本指名バックを2人で折半します。本指名バックを小計×率にしている店で使います。'];
   const choices = (modeKey, baseKey, subtotalText, fourth) =>
