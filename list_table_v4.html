@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.142">
+<meta name="app-version" content="1.1.143">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -4864,6 +4864,17 @@ html[data-display="tablet"] #list-table .col-ctrl-btn { min-width: 32px; min-hei
   font-size: 13px;
   animation: posLineIn .18s ease;
 }
+/* 1人だけVIP席へ移った伝票: 削除ボタンの左に席（V／通）の列を足す */
+#pos-panel .pos-order-slip-line.has-seat-col { grid-template-columns: 26px minmax(0, 1fr) auto 28px 28px; gap: 6px; }
+#pos-panel .pos-slip-line-seat {
+  width: 28px; min-width: 28px; height: 28px; min-height: 28px; padding: 0;
+  border: 1px solid var(--pos-line, rgba(255,255,255,.25)); border-radius: 6px;
+  background: transparent; color: var(--pos-tx2, var(--tx3)); font-size: 12px; font-weight: 700; line-height: 1;
+  cursor: pointer; touch-action: manipulation;
+}
+#pos-panel .pos-slip-line-seat.is-vip { background: var(--pos-amber, #d9a441); border-color: var(--pos-amber, #d9a441); color: #1a1a2e; }
+/* 「どちらの席の分ですか」は折半の画面（.pos-co-overlay 9900）の上で開くことがあるので、その上に出す */
+#pos-vip-seat-picker { z-index: 9950; }
 #pos-panel .pos-order-slip-line.departed {
   margin-top: 6px;
   border-top: 1px dashed var(--pos-line);
@@ -12792,10 +12803,12 @@ function updateExtension(id, ci, value) {
     // 延長を入れた時刻（途中からVIP席へ移った伝票の「移る前／移った後」の判定に使う）。空の欄に入れたときだけ付け、分数だけ変えても変えない。欄を空にしたら消す
     if (!min) {
       if (Array.isArray(row.extAt)) row.extAt[ci] = '';
+      if (Array.isArray(row.extVip)) row.extVip[ci] = '';
     } else if (!oldExtMin) {
       if (!Array.isArray(row.extAt)) row.extAt = [];
       while (row.extAt.length <= ci) row.extAt.push('');
       row.extAt[ci] = Date.now();
+      posVipGuestExtStamp(row, ci);   // 1人だけVIP席へ移った伝票: この回にVIPのお客様の1席分がVIP席として入るかを刻む
     }
     extLabelSyncAfterChange(row, ci, oldExtMin, value);
     state.rows.filter(r => r.gid === row.gid && !r.isFirst).forEach(r => {
@@ -13163,8 +13176,8 @@ function _calcBillCore(row) {
   // ※延長"指名料"の自動加算は本店ルールで全廃。源泉はボーイ手入力の本延/延指オーダーのみ（posOrders側で計上）。
   //   かつての _ef() による mainType/subCast 由来の延長指名料の自動加算はここから削除済み。
   let cash = ceilAddRate(base, taxRateForRow(row), cfg.taxRound || 100);   // 税サ率はVIP席を使った伝票だけ変わりうる（taxRateForRow）
-  if (typeof vipMoveActive === 'function' && vipMoveActive(row, cfg)) {
-    // 途中から移った伝票: 移った後の延長の基本料だけVIP席の率、残りは通常の率（段ごとに切り上げ。_posBaseTotalsByMove と同じ）
+  if (typeof vipMoveActive === 'function' && (vipMoveActive(row, cfg) || (typeof vipGuestMoveActive === 'function' && vipGuestMoveActive(row, cfg)))) {
+    // 途中から移った伝票・1人だけ移った伝票: 移った後の延長の基本料だけVIP席の率、残りは通常の率（段ごとに切り上げ。_posBaseTotalsByMove と同じ）
     const afterBase = Math.min(Math.max(0, base), _posExtBaseSplit(row).after);
     cash = ceilAddRate(base - afterBase, vipMoveBeforeRate(cfg), cfg.taxRound || 100)
       + ceilAddRate(afterBase, vipMoveAfterRate(cfg), cfg.taxRound || 100);
@@ -14280,7 +14293,7 @@ function removeExtCol() {
   const removedIdx = state.extCols - 1;
   const changedFirstRows = state.rows.filter(r => r.isFirst && parseInt(r.extensions?.[removedIdx]) > 0);
   state.extCols--;
-  state.rows.forEach(r => { r.extensions = r.extensions.slice(0, state.extCols); if (Array.isArray(r.extLabels)) r.extLabels = r.extLabels.slice(0, state.extCols); if (Array.isArray(r.extAt)) r.extAt = r.extAt.slice(0, state.extCols); r.endMin = calcEndMin(r, state.rows); });
+  state.rows.forEach(r => { r.extensions = r.extensions.slice(0, state.extCols); if (Array.isArray(r.extLabels)) r.extLabels = r.extLabels.slice(0, state.extCols); if (Array.isArray(r.extAt)) r.extAt = r.extAt.slice(0, state.extCols); if (Array.isArray(r.extVip)) r.extVip = r.extVip.slice(0, state.extCols); r.endMin = calcEndMin(r, state.rows); });
   changedFirstRows.forEach(syncVipFeeOrder);
   renderTable(); saveState();
 }
@@ -14298,8 +14311,14 @@ function updateRowTable(id, value, vipChoice) {
   // 変えたらその行だけが個別卓になる（組と同じ卓に戻せば追従に戻る）。
   if (row.isFirst) {
     // キャンセル時はDOM側のselectが既に動いているので、描き直して元の卓に戻す
+    // 1人だけVIP席へ移ったお客様がいる伝票で、ほかのお客様をVIP席へ移そうとしたら何も変えずに知らせる
+    if (!vipChoice && posVipGuestMoveBlocks(first, state.rows.filter(r => r.gid === row.gid && !r._indivTable), value)) {
+      appAlert(POS_VIP_GUEST_BLOCK_MESSAGE);
+      renderTable();
+      return;
+    }
     if (!vipChoice && !posConfirmTableOccupied(value, row.gid)) { renderTable(); return; }
-    // 通常席からVIP席へ移すときは、「途中から移った」か「卓を間違えていた」かを選ばせる（伝票設定の保存と同じ画面）。閉じたら何も変えない
+    // 通常席からVIP席へ移すときは、「途中から移った」か「卓を間違えていた」かを選ばせる（伝票設定の保存と同じ画面。リスト表からは「1人だけ」を出さない）。閉じたら何も変えない
     if (!vipChoice && posVipMoveNeedsChoice(first, value)) {
       posVipMoveOpenPicker(first, value, choice => updateRowTable(id, value, choice), () => renderTable());
       return;
@@ -14310,12 +14329,20 @@ function updateRowTable(id, value, vipChoice) {
       .forEach(r => { r.tableNum = value; });
     posVipMoveRecord(first, oldTable, vipChoice);
     syncVipFeeOrder(first);
+    posVipGuestMoveSync(first);   // 1人だけ移った伝票: 通常の卓へ戻した・VIP席どうしの移動の後始末
   } else {
+    // 1人だけVIP席へ移ったお客様がいる伝票で、VIPのお客様以外の行をVIP席へ移そうとしたら何も変えずに知らせる
+    if (posVipGuestMoveBlocks(first, [row], value)) {
+      appAlert(POS_VIP_GUEST_BLOCK_MESSAGE);
+      renderTable();
+      return;
+    }
     // 他の未精算の伝票がいる卓へ変えるときは、1行目と同じ相席の確認を通す。キャンセルなら描き直して元の卓に戻す（承認後は同じ行を改めて変える）
     if (!posConfirmTableOccupied(value, row.gid, () => updateRowTable(id, value))) { renderTable(); return; }
     pushUndo();
     row.tableNum = value;
     row._indivTable = String(value ?? '') !== String(first.tableNum ?? '');
+    posVipGuestMoveSync(first);   // 1人だけ移った伝票: VIPのお客様の行を通常の卓へ戻した・VIP席どうしの移動の後始末
   }
   renderTable();
   saveState();
@@ -17108,6 +17135,7 @@ function taxRateForRow(row, settings) {
   const src = settings || cfg;
   const base = src.taxRate || 0;
   if (src.vipTaxRateEnabled !== true) return base;
+  if (vipGuestMoveActive(row, src)) return base;   // 1人だけVIP席へ移った伝票は、伝票全体をVIPの率にしない（段ごとに率を分ける。_posBaseTotalsByMove）
   const vipRate = vipTaxRateOf(src);
   if (vipRate === null || !isVipSeatRow(row, src)) return base;
   return vipRate;
@@ -17116,7 +17144,7 @@ function taxRateForRow(row, settings) {
 function taxRateNoteForRow(row, settings) { return withSlipPricing(row, () => taxRateNoteForRowCore(row, settings)); }   // 精算済みで写しを持つ伝票は精算時の設定で計算（15）
 function taxRateNoteForRowCore(row, settings) {
   const src = settings || cfg;
-  if (vipMoveActive(row, src)) return '';   // 途中から移った伝票は、率を上下の段の税サに出す（合計欄は「税サ」だけ）
+  if (vipMoveActive(row, src) || vipGuestMoveActive(row, src)) return '';   // 途中から移った伝票・1人だけ移った伝票は、率を上下の段の税サに出す（合計欄は「税サ」だけ）
   const rate = taxRateForRow(row, src);
   return rate === (src.taxRate || 0) ? '' : '(' + rate + '%)';
 }
@@ -17140,6 +17168,7 @@ function _vipMoveFirstRow(row) {
 function vipMoveActive(row, settings) {
   const src = settings || cfg;
   if (!row || (row.isFirst && !row.vipMove)) return false;   // ほとんどの呼び出しは先頭行。記録が無ければすぐ抜ける
+  if (vipGuestMoveActive(row, src)) return false;             // 1人だけ移った伝票には、伝票ごとの途中移動を同時に効かせない
   const first = _vipMoveFirstRow(row);
   const move = first && first.vipMove;
   if (!move || !(Number(move.at) > 0)) return false;
@@ -17187,10 +17216,146 @@ function vipMoveRemainNow(first) {
   return Math.max(0, (Number(first?.endMin) || 0) - getNowMin());
 }
 
+/* ================================================================
+   2名以上の伝票で1人だけVIP席へ移った伝票（2026-12-10）
+   仕様: dev/specs/2026-12-10-nightlistdx-1人だけVIP席へ移る伝票.md
+   先頭行 first.vipGuestMove = { rowId, seat, at, atMin, remainMin, from } があるとき、明細を「通常席の段」と「VIP席の段」に分けて数える。
+   どちらの段かは、注文ごとの o.vipSeat（true=VIP席）と、延長の回ごとの first.extVip[slot]（1=その回にVIPのお客様の1席分がVIP席）で決める。
+   時刻では分けない。行（VIPのお客様の行）を探さなくても、先頭行と明細だけで金額が出る（過去の営業日・バックアップの行でも同じ）。
+   記録の無い伝票は、ここの関数がすべて「効いていない」を返し、今までの計算の道をそのまま通る。
+================================================================ */
+/* 1人だけ移った伝票が効いているか（cfg.vipEnabled が真・vipGuestMove がある・その席が cfg.vipSeats にある。利用料0円の席も含む）。
+   cfg.vipMidMoveEnabled は見ない＝記録のある伝票は、あとで設定をオフにしても金額を変えない。 */
+function vipGuestMoveActive(row, settings) {
+  if (!row || (row.isFirst && !row.vipGuestMove)) return false;   // ほとんどの呼び出しは先頭行。記録が無ければすぐ抜ける
+  const src = settings || cfg;
+  const first = _vipMoveFirstRow(row);
+  const move = first && first.vipGuestMove;
+  if (!move || !(Number(move.at) > 0)) return false;
+  if (!src || !src.vipEnabled) return false;
+  return (Array.isArray(src.vipSeats) ? src.vipSeats : []).some(item => item && item.name === move.seat);
+}
+function vipGuestMoveOf(row) {
+  const first = _vipMoveFirstRow(row);
+  return (first && first.vipGuestMove) || null;
+}
+/* 注文が「VIP席の段」か。1人だけ移った伝票は自動のVIP明細か o.vipSeat。伝票ごとの途中移動は今までどおり時刻で分ける。
+   計算（_posBaseTotalsByMove）・延長指名料の自動調整・会計伝票の表示は、全部これを通る。 */
+function vipSplitOrderAfter(order, row) {
+  if (!order) return false;
+  if (vipGuestMoveActive(row, cfg)) return order.vipAuto === true || order.vipSeat === true;
+  return vipMoveOrderAfter(order, vipMoveOf(row));
+}
+/* 延長の回（延長欄 slot）にVIPのお客様の1席分がVIP席として入っているか。row は先頭行 */
+function vipGuestExtVip(row, slot) {
+  return !!row && Array.isArray(row.extVip) && Number(row.extVip[slot]) === 1;
+}
+/* VIPのお客様の行（伝票にあって、退席しておらず、今の卓がVIP席のときだけ）。無ければ null。行を探すのは、足す所（注文・延長）だけ */
+function _vipGuestRowInPlay(row) {
+  const first = _vipMoveFirstRow(row);
+  const move = first && first.vipGuestMove;
+  if (!move || typeof state !== 'object' || !state || !Array.isArray(state.rows)) return null;
+  const guest = state.rows.find(r => r.gid === first.gid && r.id === move.rowId);
+  if (!guest || _posGuestIsDeparted(guest) || !isVipSeatRow(guest, cfg)) return null;
+  return guest;
+}
+/* お客様の行に付いているキャスト（mainCast・subCasts・いまフロアにいるキャスト） */
+function _posGuestCastNames(r) {
+  const names = new Set();
+  if (r.mainCast) names.add(r.mainCast);
+  (r.subCasts || []).forEach(sc => { if (sc && sc.cast) names.add(sc.cast); });
+  _posCurrentFloorCasts(r).forEach(c => names.add(c));
+  return names;
+}
+/* そのキャストがどちらの席のお客様に付いているか。'vip'=VIPのお客様だけ / 'normal'=ほかのお客様だけ / ''=両方・どこにも付いていない。退席したお客様の行は数えない */
+function posVipGuestCastSide(row, cast) {
+  const first = _vipMoveFirstRow(row);
+  const move = first && first.vipGuestMove;
+  if (!move || !cast) return '';
+  const rows = state.rows.filter(r => r.gid === first.gid && !_posGuestIsDeparted(r));
+  const onVip = rows.some(r => r.id === move.rowId && _posGuestCastNames(r).has(cast));
+  const onOther = rows.some(r => r.id !== move.rowId && _posGuestCastNames(r).has(cast));
+  return onVip && !onOther ? 'vip' : (onOther && !onVip ? 'normal' : '');
+}
+/* 注文を足すとき、どちらの席の分か。true=VIP席 / false=通常席 / null=お客様に聞く（仕様 6）。
+   opts は posAddItem の4番目以降の引数。amt は金額（割引・割増の判定用）。spShares は折半のキャスト別の配分 */
+function posVipSeatDecide(first, name, category, amt, opts, spShares) {
+  if (opts && opts.vipSide) return opts.vipSide === 'after';
+  if (category === 'special') return false;   // 特殊項目・税サの後に引く割引・割増は税サが掛からないので聞かない
+  if (cfg.discountAfterTax !== false && (category === 'discount' || Number(amt) < 0)) return false;
+  const text = String(name || '');
+  const colon = text.indexOf(':');
+  const casts = colon >= 0 ? [text.slice(colon + 1)] : Object.keys(spShares || {});
+  const sides = casts.filter(Boolean).map(c => posVipGuestCastSide(first, c));
+  if (sides.length && sides.every(s => s === 'vip')) return true;
+  if (sides.length && sides.every(s => s === 'normal')) return false;
+  if (opts && (opts.noUndo || opts.extAutoToken)) return false;   // プログラムが自動で足す明細は聞かない。決まらなければ通常席
+  return null;
+}
+/* 延長を入れた時点で、VIPのお客様の1席分がVIP席として入るかを刻む。1=入る / ''=入らない。記録も既存の extVip も無い伝票には何も書かない */
+function posVipGuestExtStamp(first, slot) {
+  if (!first || (!first.vipGuestMove && !Array.isArray(first.extVip))) return;
+  if (!Array.isArray(first.extVip)) first.extVip = [];
+  while (first.extVip.length <= slot) first.extVip.push('');
+  first.extVip[slot] = (vipGuestMoveActive(first, cfg) && _vipGuestRowInPlay(first)) ? 1 : '';
+}
+/* 1人だけ移った記録と、それに付いた印（明細の vipSeat・延長の extVip）を消す */
+function _posVipGuestMoveClear(first) {
+  delete first.vipGuestMove;
+  delete first.extVip;
+  posOrders(first).forEach(o => { if (o && 'vipSeat' in o) delete o.vipSeat; });
+}
+/* 卓を変えたあと（pushUndo のあと）に呼ぶ。VIPのお客様の行が無い・その行の卓がVIP席でない → 記録を消す（通常の卓へ戻した）。
+   VIP席どうし（V1→V2）→ 席名を新しい席にする。そのあと利用料の自動明細を作り直す。 */
+function posVipGuestMoveSync(first) {
+  if (!first || first.settled || !first.vipGuestMove) return;   // 精算済みの伝票はリスト表で卓を直しても金額（記録・印）を変えない
+  const move = first.vipGuestMove;
+  const guest = state.rows.find(r => r.gid === first.gid && r.id === move.rowId);
+  if (!guest || !isVipSeatRow(guest, cfg)) {
+    // 移すときに元の卓へ留めた行（pinned）は、先頭行と同じ卓に戻っていれば留めを外し、伝票と一緒に動くように戻す
+    const pinned = Array.isArray(move.pinned) ? move.pinned : [];
+    const firstTable = String(first.tableNum ?? '');
+    state.rows.forEach(r => {
+      if (r.gid === first.gid && r !== first && pinned.includes(r.id) && String(r.tableNum ?? '') === firstTable) r._indivTable = false;
+    });
+    _posVipGuestMoveClear(first);
+  }
+  else move.seat = String(guest.tableNum ?? '');
+  syncVipFeeOrder(first);
+}
+/* VIPのお客様以外の行が VIP 席へ動くとき true（動かさない）。movedRows = この操作で卓が変わる行 */
+function posVipGuestMoveBlocks(first, movedRows, newTable) {
+  const move = first && first.vipGuestMove;
+  if (!move) return false;
+  if (!isVipSeatRow({ tableNum: String(newTable ?? '') }, cfg)) return false;
+  return (movedRows || []).some(r => r.id !== move.rowId);
+}
+const POS_VIP_GUEST_BLOCK_MESSAGE = '1人だけ VIP 席へ移ったお客様がいる伝票です。ほかのお客様を VIP 席へ移すときは、先にそのお客様の卓を通常の卓へ戻してください。';
+/* 退席していないお客様の行（1人だけ移すお客様の候補） */
+function posVipGuestCandidates(first) {
+  return first ? state.rows.filter(r => r.gid === first.gid && !_posGuestIsDeparted(r)) : [];
+}
+/* 伝票設定の保存で「1人だけ」を選んだとき。VIPのお客様の行 guest の卓を seat にし、記録を付ける（pushUndo のあと・終了時刻を直したあとに呼ぶ） */
+function posVipGuestMoveRecord(first, guest, seat) {
+  const from = String(guest.tableNum ?? '');
+  const firstOldTable = String(first.tableNum ?? '');
+  delete first.vipMove;
+  _posVipGuestMoveClear(first);
+  guest.tableNum = seat;
+  const pinned = [];   // この操作で個別の卓に留めた行（通常の卓へ戻したとき留めを外すため）
+  if (!guest.isFirst) { if (!guest._indivTable) pinned.push(guest.id); guest._indivTable = true; }
+  else {
+    state.rows.filter(r => r.gid === first.gid && r !== first && !r._indivTable)
+      .forEach(r => { r.tableNum = firstOldTable; r._indivTable = true; pinned.push(r.id); });
+  }
+  first.vipGuestMove = { rowId: guest.id, seat, at: Date.now(), atMin: getNowMin(), remainMin: vipMoveRemainNow(first), from, pinned };
+}
+
 /* 卓を通常席から VIP 席へ移すとき、「途中から移った」か「卓を間違えていた」かを選ばせる条件。
    設定がオン・VIP席を使う・精算前・移る前が通常席・移った先がVIP席（利用料0円の席も含む）・自動のVIP明細以外の明細か延長が1つ以上ある。 */
 function posVipMoveNeedsChoice(first, newTable) {
   if (!first || first.settled || !cfg.vipMidMoveEnabled || !cfg.vipEnabled) return false;
+  if (first.vipGuestMove) return false;   // 1人だけ移った伝票は選ぶ画面を出さない（ほかのお客様を移すときは posVipGuestMoveBlocks が止める）
   const oldTable = String(first.tableNum ?? '');
   const nextTable = String(newTable ?? '');
   if (oldTable === nextTable) return false;
@@ -17211,27 +17376,40 @@ function posVipMoveRecord(first, oldTable, choice) {
     delete first.vipMove;
   }
 }
-/* 選ぶ画面。ボタン2つと閉じる（×・Esc・外側）。閉じたら何も変えない。appConfirm は Esc と2つ目のボタンを区別できないので手作りにする。
-   伝票設定の保存（posApplySlipEdit）と、リスト表の卓の変更（updateRowTable）の両方がこれを使う。 */
-let _posVipMoveAsk = null;   // { onChoice, onCancel } 開いている間だけ入る
-function posVipMoveOpenPicker(first, newTable, onChoice, onCancel) {
-  _posVipMoveCloseUi();
-  _posVipMoveAsk = { onChoice, onCancel };
-  const rate = vipMoveAfterRate(cfg);
+/* 選ぶ画面。ボタン2つ（条件が合えば3つ）と閉じる（×・Esc・外側）。閉じたら何も変えない。appConfirm は Esc と2つ目のボタンを区別できないので手作りにする。
+   伝票設定の保存（posApplySlipEdit）と、リスト表の卓の変更（updateRowTable）の両方がこれを使う。
+   opts.allowGuest が真（伝票設定の保存だけ）で、退席していないお客様が2人以上いるときは、2つ目に「1人だけ VIP 席へ移った」を出す。
+   押すとお客様を選ぶ画面（同じ overlay の作り）に変わり、選んだら onChoice('guest', お客様の行 id)。閉じたら onCancel（何も変えない）。 */
+let _posVipMoveAsk = null;   // { onChoice, onCancel, first, allowGuest, stage } 開いている間だけ入る
+function _posVipMoveMountOverlay(innerHtml) {
+  document.getElementById('pos-vip-move-picker')?.remove();
   const overlay = document.createElement('div');
   overlay.id = 'pos-vip-move-picker';
   overlay.className = 'pos-nsm-overlay';
   overlay.setAttribute('onclick', 'if(event.target===this)posVipMoveCancel()');
-  overlay.innerHTML = '<div class="pos-nsm pos-cast-picker" role="dialog" aria-modal="true" aria-labelledby="pos-vip-move-title">'
+  overlay.innerHTML = innerHtml;
+  document.body.appendChild(overlay);
+}
+function posVipMoveOpenPicker(first, newTable, onChoice, onCancel, opts) {
+  _posVipMoveCloseUi();
+  const allowGuest = !!(opts && opts.allowGuest) && posVipGuestCandidates(first).length >= 2;
+  _posVipMoveAsk = { onChoice, onCancel, first, allowGuest, stage: 'choice' };
+  const rate = vipMoveAfterRate(cfg);
+  const sub = text => '<span style="display:block;font-size:12px;font-weight:600;opacity:.75">' + text + '</span>';
+  const everyone = allowGuest ? '全員。' : '';
+  _posVipMoveMountOverlay('<div class="pos-nsm pos-cast-picker" role="dialog" aria-modal="true" aria-labelledby="pos-vip-move-title">'
     + '<div class="pos-nsm-header"><span id="pos-vip-move-title">VIP席へ移します</span>'
     + '<button type="button" class="pos-nsm-close" aria-label="キャンセル" onclick="posVipMoveCancel()">×</button></div>'
     + '<div class="pos-cast-picker-body">'
     + '<button type="button" class="pos-cast-picker-option" data-vip-move-choice="mid" onclick="posVipMovePick(\'mid\')">途中から VIP 席へ移った'
-    + '<span style="display:block;font-size:12px;font-weight:600;opacity:.75">今から VIP 料金と税サ' + escHtml(String(rate)) + '%</span></button>'
+    + sub(everyone + '今から VIP 料金と税サ' + escHtml(String(rate)) + '%') + '</button>'
+    + (allowGuest
+      ? '<button type="button" class="pos-cast-picker-option" data-vip-move-choice="guest" onclick="posVipMovePick(\'guest\')">1人だけ VIP 席へ移った'
+        + sub('選んだお客様の分だけ VIP 料金と税サ' + escHtml(String(rate)) + '%') + '</button>'
+      : '')
     + '<button type="button" class="pos-cast-picker-option" data-vip-move-choice="wrong" onclick="posVipMovePick(\'wrong\')">卓を間違えていた'
-    + '<span style="display:block;font-size:12px;font-weight:600;opacity:.75">最初から VIP 席として計算</span></button>'
-    + '</div></div>';
-  document.body.appendChild(overlay);
+    + sub('最初から VIP 席として計算') + '</button>'
+    + '</div></div>');
   document.addEventListener('keydown', _posVipMoveKeydown, true);
 }
 function _posVipMoveKeydown(event) {
@@ -17249,15 +17427,96 @@ function _posVipMoveCloseUi() {
 }
 function posVipMovePick(choice) {
   const ask = _posVipMoveAsk;
-  if (!ask || (choice !== 'mid' && choice !== 'wrong')) return;
+  if (!ask || ask.stage !== 'choice') return;
+  if (choice === 'guest' && ask.allowGuest) { _posVipGuestOpenPicker(ask); return; }
+  if (choice !== 'mid' && choice !== 'wrong') return;
   _posVipMoveCloseUi();
   ask.onChoice(choice);
+}
+/* 2段目: VIP席へ移るお客様を選ぶ。ボタンはお客様ごとに1つ（文言は「客2／ひな」） */
+function _posVipGuestOpenPicker(ask) {
+  const candidates = posVipGuestCandidates(ask.first);
+  ask.stage = 'guest';
+  ask.candidates = candidates.map(r => r.id);
+  _posVipMoveMountOverlay('<div class="pos-nsm pos-cast-picker" role="dialog" aria-modal="true" aria-labelledby="pos-vip-move-title">'
+    + '<div class="pos-nsm-header"><span id="pos-vip-move-title">VIP席へ移るお客様</span>'
+    + '<button type="button" class="pos-nsm-close" aria-label="キャンセル" onclick="posVipMoveCancel()">×</button></div>'
+    + '<div class="pos-cast-picker-body">'
+    + candidates.map((r, i) => '<button type="button" class="pos-cast-picker-option" data-vip-move-guest="' + i + '" onclick="posVipMoveGuestPick(' + i + ')">'
+      + escHtml(_posGuestLabel(ask.first, r)) + '</button>').join('')
+    + '</div></div>');
+}
+function posVipMoveGuestPick(index) {
+  const ask = _posVipMoveAsk;
+  if (!ask || ask.stage !== 'guest') return;
+  const rowId = (ask.candidates || [])[Number(index)];
+  if (rowId === undefined) return;
+  _posVipMoveCloseUi();
+  ask.onChoice('guest', rowId);
 }
 function posVipMoveCancel() {
   const ask = _posVipMoveAsk;
   if (!ask) return;
   _posVipMoveCloseUi();
   if (ask.onCancel) ask.onCancel();
+}
+/* 1人だけ移った伝票で、注文がどちらの席の分か聞く画面（仕様 6-5）。手作り（appConfirm は Esc と2つ目のボタンを区別できない）。
+   Promise を返す: true=VIP席 / false=通常席 / null=閉じた（× ・ Esc ・外側。何も足さない） */
+let _posVipSeatAsk = null;   // { resolve } 開いている間だけ入る
+function posVipSeatAsk(first) {
+  _posVipSeatCloseUi(null);
+  const move = first.vipGuestMove;
+  const names = [];
+  state.rows.filter(r => r.gid === first.gid && r.id !== move.rowId && !_posGuestIsDeparted(r)).forEach(r => {
+    const name = _vipMoveTableName(r.tableNum);
+    if (name && !names.includes(name)) names.push(name);
+  });
+  const normalLabel = '通常席' + (names.length ? '（' + names.join('・') + '）' : '');
+  const vipLabel = 'VIP席' + (move.seat ? '（' + _vipMoveTableName(move.seat) + '）' : '');
+  return new Promise(resolve => {
+    _posVipSeatAsk = { resolve };
+    const overlay = document.createElement('div');
+    overlay.id = 'pos-vip-seat-picker';
+    overlay.className = 'pos-nsm-overlay';
+    overlay.setAttribute('onclick', 'if(event.target===this)posVipSeatCancel()');
+    overlay.innerHTML = '<div class="pos-nsm pos-cast-picker" role="dialog" aria-modal="true" aria-labelledby="pos-vip-seat-title">'
+      + '<div class="pos-nsm-header"><span id="pos-vip-seat-title">どちらの席の分ですか</span>'
+      + '<button type="button" class="pos-nsm-close" aria-label="キャンセル" onclick="posVipSeatCancel()">×</button></div>'
+      + '<div class="pos-cast-picker-body">'
+      + '<button type="button" class="pos-cast-picker-option" data-vip-seat-choice="normal" onclick="posVipSeatPick(false)">' + escHtml(normalLabel) + '</button>'
+      + '<button type="button" class="pos-cast-picker-option" data-vip-seat-choice="vip" onclick="posVipSeatPick(true)">' + escHtml(vipLabel) + '</button>'
+      + '</div></div>';
+    document.body.appendChild(overlay);
+    document.addEventListener('keydown', _posVipSeatKeydown, true);
+  });
+}
+function _posVipSeatKeydown(event) {
+  if (event.key !== 'Escape' || !_posVipSeatAsk) return;
+  if (!document.getElementById('pos-vip-seat-picker')) { _posVipSeatCloseUi(null); return; }   // 画面だけ消えたときは Esc を横取りせずに片付ける
+  event.preventDefault();
+  event.stopPropagation();
+  posVipSeatCancel();
+}
+function _posVipSeatCloseUi(answer) {
+  document.removeEventListener('keydown', _posVipSeatKeydown, true);
+  document.getElementById('pos-vip-seat-picker')?.remove();
+  const ask = _posVipSeatAsk;
+  _posVipSeatAsk = null;
+  if (ask) ask.resolve(answer);
+}
+function posVipSeatPick(vip) { if (_posVipSeatAsk) _posVipSeatCloseUi(!!vip); }
+function posVipSeatCancel() { if (_posVipSeatAsk) _posVipSeatCloseUi(null); }
+/* 注文画面の伝票の「V／通」ボタン: 明細の席を入れ替える（pushUndo して vipSeat を反転）。1人だけ移った伝票の未精算の伝票だけ */
+function posVipSeatToggle(gid, orderId) {
+  const row = state.rows.find(r => String(r.gid) === String(gid) && r.isFirst);
+  if (!row || row.settled || !vipGuestMoveActive(row, cfg)) return;
+  const order = posOrders(row).find(o => String(o.id) === String(orderId));
+  if (!order || order.vipAuto === true) return;
+  pushUndo((typeof _posUndoLabelOfItem === 'function' ? _posUndoLabelOfItem(order.name) : (order.name || '明細')) + ' の席');
+  if (order.vipSeat === true) delete order.vipSeat; else order.vipSeat = true;
+  saveState();
+  renderTable();
+  renderPOSPanel();
 }
 /* 延長1回あたりの利用料の掛け数（人数分=人数 / 延長ごと=1 / 加算なし=0）。vipFeeUnits と同じ規則。 */
 function vipFeeExtUnit(row, settings) {
@@ -17282,6 +17541,7 @@ function vipFeeLines(row, settings, seat) {
   if (!seat || fee <= 0) return [];
   const label = vipFeeLabel(src) + '（' + seat.name + '）';
   const extUnit = vipFeeExtUnit(row, src);
+  if (vipGuestMoveActive(row, src)) return _vipGuestFeeLines(row, src, fee, label);
   if (vipMoveActive(row, src)) return _vipMoveFeeLines(row, src, fee, label, extUnit);
   if (!src.vipFeeExtProrate || extUnit <= 0) {
     const units = vipFeeUnits(row, src);
@@ -17314,6 +17574,24 @@ function _vipMoveFeeLines(row, src, fee, label, extUnit) {
     const min = parseInt(value);
     if (min > 0 && vipMoveExtAfter(row, slot, move)) afterMins.push(min);
   });
+  return _vipMidFeeLines(src, fee, label, baseQty, extUnit, remain, afterMins);
+}
+/* 1人だけ移った伝票のVIP席利用料。作り方は _vipMoveFeeLines と同じ。人数は常に1（vipFeePerGuest・vipFeePerExtensionPerGuest でも1人分）。
+   席は vipGuestMove.seat。「移った後の延長の回」= extVip[slot] === 1 の回。 */
+function _vipGuestFeeLines(row, src, fee, label) {
+  const move = vipGuestMoveOf(row);
+  const first = _vipMoveFirstRow(row);
+  const extUnit = (src.vipFeePerExtensionPerGuest || src.vipFeePerExtension) ? 1 : 0;
+  const remain = Math.max(0, Number(move?.remainMin) || 0);
+  const afterMins = [];
+  (Array.isArray(first?.extensions) ? first.extensions : []).forEach((value, slot) => {
+    const min = parseInt(value);
+    if (min > 0 && vipGuestExtVip(first, slot)) afterMins.push(min);
+  });
+  return _vipMidFeeLines(src, fee, label, 1, extUnit, remain, afterMins);
+}
+/* 途中から移った分のVIP席利用料の行の作り方（伝票ごとの途中移動・1人だけ移った伝票で共通）。afterMins = 移った後の延長の分数 */
+function _vipMidFeeLines(src, fee, label, baseQty, extUnit, remain, afterMins) {
   const lines = [];
   if (!src.vipFeeExtProrate) {
     // 1行にまとめる経路（按分オフ）。数量 = 残り時間があれば基本の分 + 移った後の延長ぶん
@@ -17338,6 +17616,13 @@ function _vipMoveFeeLines(row, src, fee, label, extUnit) {
 /* 次に延長m分を入れたとき、VIP席利用料として課税対象に増える金額（延長試算用）。VIP席でなければ0。 */
 function vipFeeExtIncrement(row, settings, extMin) {
   const src = settings || {};
+  if (vipGuestMoveActive(row, src)) {
+    // 1人だけ移った伝票: 席は vipGuestMove.seat、人数は1。VIPのお客様が退席していれば（行が無ければ）0
+    const guestSeat = (Array.isArray(src.vipSeats) ? src.vipSeats : []).find(item => item && item.name === vipGuestMoveOf(row).seat);
+    const guestUnit = (src.vipFeePerExtensionPerGuest || src.vipFeePerExtension) ? 1 : 0;
+    if (!guestSeat || guestUnit <= 0 || !_vipGuestRowInPlay(row)) return 0;
+    return vipFeeExtAmount(Number(guestSeat.fee) || 0, extMin, src) * guestUnit;
+  }
   const seat = vipSeatForRow(row, src);
   const extUnit = vipFeeExtUnit(row, src);
   if (!seat || extUnit <= 0) return 0;
@@ -17349,7 +17634,12 @@ function syncVipFeeOrder(row) {
   for (let i = orders.length - 1; i >= 0; i--) {
     if (orders[i]?.vipAuto === true) orders.splice(i, 1);
   }
-  const seat = vipSeatForRow(row, cfg);
+  let seat;
+  if (vipGuestMoveActive(row, cfg)) {
+    // 1人だけ移った伝票: 席は vipGuestMove.seat（先頭行の卓では決めない）。利用料0円の席は明細を作らない
+    const guestSeat = cfg.vipSeats.find(item => item && item.name === vipGuestMoveOf(row).seat);
+    seat = guestSeat && (Number(guestSeat.fee) || 0) > 0 ? guestSeat : null;
+  } else seat = vipSeatForRow(row, cfg);
   if (!seat) return;
   const lines = vipFeeLines(row, cfg, seat);
   if (!lines.length) return;
@@ -17389,9 +17679,11 @@ function posSpecialValue(item) {
    row は税サ率を決める伝票（VIP席を使った伝票だけ率が変わる。taxRateForRow）。渡さなければ通常の率。 */
 function _posBaseTotals(seatSubtotal, orders, extraTaxable, row) { return withSlipPricing(row, () => _posBaseTotalsCore(seatSubtotal, orders, extraTaxable, row)); }   // 精算済みで写しを持つ伝票は精算時の設定で計算（15）
 function _posBaseTotalsCore(seatSubtotal, orders, extraTaxable, row) {
-  if (vipMoveActive(row, cfg)) return _posBaseTotalsByMove(seatSubtotal, orders, extraTaxable, row);
+  if (vipMoveActive(row, cfg) || vipGuestMoveActive(row, cfg)) return _posBaseTotalsByMove(seatSubtotal, orders, extraTaxable, row);
   const taxRound     = cfg.taxRound     || 100;
-  let taxable = (seatSubtotal || 0) + (extraTaxable || 0);
+  // extraTaxable は数。1人だけ移った伝票の延長試算だけが { before, after } で渡すので、移った記録の無い伝票では合計として読む
+  const extraSum = (extraTaxable && typeof extraTaxable === 'object') ? (Number(extraTaxable.before) || 0) + (Number(extraTaxable.after) || 0) : (extraTaxable || 0);
+  let taxable = (seatSubtotal || 0) + extraSum;
   let incl = 0;
   let postTax = 0;   // 割引・割増（discountカテゴリ）は税サ計算後に適用＝税サは割引・割増前の課税額にかかる
   const _discAfterTax = cfg.discountAfterTax !== false;   // 既定: 割引・割増は税サ後（設定でOFFにすると課税対象に含める）
@@ -17413,15 +17705,18 @@ function _posBaseTotalsCore(seatSubtotal, orders, extraTaxable, row) {
    段ごとの小計・税サ・率は sections で返し、会計伝票の表示はそれを使う（表示側で計算し直さない）。 */
 function _posBaseTotalsByMove(seatSubtotal, orders, extraTaxable, row) {
   const taxRound = cfg.taxRound || 100;
-  const move = vipMoveOf(row);
   const discAfterTax = cfg.discountAfterTax !== false;
   const seat = Number(seatSubtotal) || 0;
   const afterSeat = Math.min(Math.max(0, seat), _posExtBaseSplit(row).after);
-  const before = { taxable: seat - afterSeat, incl: 0, postTax: 0, rate: vipMoveBeforeRate(cfg) };
-  const after = { taxable: afterSeat + (Number(extraTaxable) || 0), incl: 0, postTax: 0, rate: vipMoveAfterRate(cfg) };
+  // extraTaxable: 数のときは、伝票ごとの途中移動なら移った後の段・1人だけ移った伝票なら通常席の段へ。{ before: 通常席の段, after: VIP席の段 } で段を指定することもできる
+  const extra = (extraTaxable && typeof extraTaxable === 'object')
+    ? { before: Number(extraTaxable.before) || 0, after: Number(extraTaxable.after) || 0 }
+    : (vipGuestMoveActive(row, cfg) ? { before: Number(extraTaxable) || 0, after: 0 } : { before: 0, after: Number(extraTaxable) || 0 });
+  const before = { taxable: seat - afterSeat + extra.before, incl: 0, postTax: 0, rate: vipMoveBeforeRate(cfg) };
+  const after = { taxable: afterSeat + extra.after, incl: 0, postTax: 0, rate: vipMoveAfterRate(cfg) };
   (orders || []).forEach(o => {
     if (o?.category === 'special') return;
-    const sec = vipMoveOrderAfter(o, move) ? after : before;
+    const sec = vipSplitOrderAfter(o, row) ? after : before;
     const amt = (Number(o.amount) || 0) * (Number(o.qty) || 1);
     if (o.taxIncluded) sec.incl += amt;
     else if ((o.category === 'discount' || amt < 0) && discAfterTax) sec.postTax += amt;
@@ -17663,9 +17958,16 @@ function _posAutoExtShimeiFeeSync(row, min) {
   // 途中から移った伝票は、移る前の回の分と移った後の回の分を別の行で持つ（税サの率が違うため）。
   // sides = [{ after, rounds }]。途中移動が効いていない伝票は今までどおり1つ（after=null）
   const move = vipMoveActive(row, cfg) ? vipMoveOf(row) : null;
-  const sides = move
-    ? [false, true].map(after => ({ after, rounds: targetRounds.filter(r => vipMoveExtAfter(row, r.slot, move) === after).length }))
-    : [{ after: null, rounds }];
+  // 1人だけ移った伝票は、VIPのお客様に付いているキャストだけ回を VIP席（extVip の回）と通常席に分ける。それ以外のキャストは全部の回を通常席として数える
+  const guestMove = !move && vipGuestMoveActive(row, cfg);
+  const sideRounds = (isAfter) => targetRounds.filter(r => (move ? vipMoveExtAfter(row, r.slot, move) : vipGuestExtVip(_vipMoveFirstRow(row), r.slot)) === isAfter).length;
+  const splitSides = [false, true].map(after => ({ after, rounds: sideRounds(after) }));
+  const sidesFor = cast => {
+    if (move) return splitSides;
+    if (guestMove) return posVipGuestCastSide(row, cast) === 'vip' ? splitSides : [{ after: null, rounds, vipSide: 'before' }];
+    return [{ after: null, rounds }];
+  };
+  const afterOf = o => vipSplitOrderAfter(o, row);
   const departed = _posDepartedCasts(row);
   _posTableDesignations(row, false, cfg.listShimeiNoCharge === true).forEach(d => {
     if (!d.cast || departed.includes(d.cast)) return;
@@ -17679,8 +17981,8 @@ function _posAutoExtShimeiFeeSync(row, min) {
     if (!item) return;
 
     const orders = posOrders(row);
-    sides.forEach(side => {
-      const onSide = o => side.after === null || vipMoveOrderAfter(o, move) === side.after;
+    sidesFor(d.cast).forEach(side => {
+      const onSide = o => side.after === null || afterOf(o) === side.after;
       const matches = orders.filter(o => {
         const name = String(o.name || '');
         const separator = name.indexOf(':');
@@ -17690,7 +17992,7 @@ function _posAutoExtShimeiFeeSync(row, min) {
       if (cur < side.rounds) {
         for (let i = cur; i < side.rounds; i++) {
           posAddItem(item.label + ':' + d.cast, Number(item.amount) || 0, item.key, undefined,
-            { noDesignation:true, noUndo:true, ...(move ? { vipSide: side.after ? 'after' : 'before' } : {}) });
+            { noDesignation:true, noUndo:true, ...((move || guestMove) ? { vipSide: side.vipSide || (side.after ? 'after' : 'before') } : {}) });
         }
         return;
       }
@@ -17751,17 +18053,25 @@ function _posExtBaseSplit(row) {
         ? row.extensions.map(v => ({ min: parseInt(v), seats: 1 })).filter(g => g.min)
         : []);
   const move = vipMoveActive(row, cfg) ? vipMoveOf(row) : null;
-  const first = move ? _vipMoveFirstRow(row) : null;
+  const guestMove = !move && vipGuestMoveActive(row, cfg);   // 1人だけ移った伝票: extVip の回の1席分だけVIP席の段
+  const first = (move || guestMove) ? _vipMoveFirstRow(row) : null;
   let before = 0, after = 0;
   rounds.forEach((g, roundNo) => {
     const idx = (g.idx != null) ? g.idx : extRowIndexFor(g.min);
     let amount = 0;
+    let oneSeat = 0;
     if (idx >= 0 && cfg.extPrices && cfg.extPrices[idx]) {
       const seats = (cfg.extBasePerSeat === false) ? 1 : Math.max(1, g.seats || 1);
       amount += cfg.extPrices[idx] * seats;
+      oneSeat = cfg.extPrices[idx];
     }
     amount += _emptyJonaiForRound(row, idx, g.seats, roundNo);
     if (move && vipMoveExtAfter(first, g.slot, move)) after += amount;
+    else if (guestMove && cfg.extBasePerSeat !== false && vipGuestExtVip(first, g.slot)) {
+      const vipPart = Math.min(oneSeat, amount);
+      after += vipPart;
+      before += amount - vipPart;   // 残り（席数−1の分と空場内の上乗せ）は通常席の段
+    }
     else before += amount;
   });
   return { before, after };
@@ -17902,19 +18212,27 @@ function _posSeatLineItemsCore(row, side) {
   // 同じ行へ集約する行ではラウンド数ぶんを extra（qty×amount とは別枠の加算額）へ乗せる。
   const _baseAgg = {};   // 表の行番号(idx) → { idx, min, qty, extra }
   const _moveSplit = (side === 'before' || side === 'after') && vipMoveActive(row, cfg) ? vipMoveOf(row) : null;
+  // 1人だけ移った伝票: 回ごとに、extVip の回の1席分がVIP席の段（'after'）、残り（席数−1の分と空場内の上乗せ）が通常席の段（'before'）
+  const _guestSplit = (side === 'before' || side === 'after') && cfg.extBasePerSeat !== false && vipGuestMoveActive(row, cfg);
   _rounds.forEach((g, roundNo) => {
     // 途中から移った伝票: 回ごとに移る前／移った後へ分けてから、行ごとにまとめる（roundNo は全体の何回目かのまま）
     if (_moveSplit && vipMoveExtAfter(_vipMoveFirstRow(row), g.slot, _moveSplit) !== (side === 'after')) return;
     const idx = g.idx;
-    const seats = (cfg.extBasePerSeat === false) ? 1 : Math.max(1, g.seats || 1);
+    let seats = (cfg.extBasePerSeat === false) ? 1 : Math.max(1, g.seats || 1);
+    let extra = _emptyJonaiForRound(row, idx, g.seats, roundNo);
+    if (_guestSplit) {
+      const vipRound = vipGuestExtVip(_vipMoveFirstRow(row), g.slot);
+      if (side === 'after') { if (!vipRound) return; seats = 1; extra = 0; }
+      else if (vipRound) seats = Math.max(0, seats - 1);
+    } else if (side === 'after' && vipGuestMoveActive(row, cfg)) return;   // 席数を分けない店（extBasePerSeat オフ）は延長の基本料を全部通常席の段へ
     const agg = (_baseAgg[idx] = _baseAgg[idx] || { idx, min: g.min, qty: 0, extra: 0 });
     agg.qty += seats;
-    agg.extra += _emptyJonaiForRound(row, idx, g.seats, roundNo);
+    agg.extra += extra;
   });
   Object.values(_baseAgg).sort((a, b) => a.idx - b.idx).forEach(g => {
     const idx = g.idx;
     const extPrice = (idx >= 0 && cfg.extPrices && cfg.extPrices[idx]) ? cfg.extPrices[idx] : 0;
-    if (extPrice) items.push({ label: extItemLabel(g.min, idx), amount: extPrice, qty: g.qty, extMin: g.min, extIdx: idx, extra: g.extra });
+    if (extPrice && (g.qty > 0 || g.extra > 0)) items.push({ label: extItemLabel(g.min, idx), amount: extPrice, qty: g.qty, extMin: g.min, extIdx: idx, extra: g.extra });
   });
   return items;
 }
@@ -18083,9 +18401,10 @@ function posSeTimeStep(delta) {
   _renderPosSlipEdit();
 }
 
-/* vipChoice: 通常席からVIP席へ移すときの選択（'mid'=途中から移った / 'wrong'=卓を間違えていた）。選ぶ画面を出した後の再呼び出しだけが渡す */
-function posApplySlipEdit(vipChoice) {
-  if (vipChoice !== 'mid' && vipChoice !== 'wrong') vipChoice = undefined;
+/* vipChoice: 通常席からVIP席へ移すときの選択（'mid'=途中から移った / 'wrong'=卓を間違えていた / 'guest'=1人だけ移った）。選ぶ画面を出した後の再呼び出しだけが渡す。
+   guestRowId: 'guest' のときの、VIP席へ移るお客様の行 id */
+function posApplySlipEdit(vipChoice, guestRowId) {
+  if (vipChoice !== 'mid' && vipChoice !== 'wrong' && vipChoice !== 'guest') vipChoice = undefined;
   if (!_posSeIdx) return;
   const row = state.rows.find(r => r.gid === _posSeIdx.gid && r.isFirst);
   if (!row || row.settled) return;
@@ -18104,18 +18423,29 @@ function posApplySlipEdit(vipChoice) {
   const oldTableNum = String(row.tableNum ?? '');
   const oldGcount = Number(row.gcount) || 1;
   const newTableNum = tblStr.replace(/^T-/, '');
+  // 1人だけVIP席へ移ったお客様がいる伝票で、ほかのお客様をVIP席へ移そうとしたら何も変えずに知らせる
+  if (!vipChoice && newTableNum !== oldTableNum
+    && posVipGuestMoveBlocks(row, state.rows.filter(r => r.gid === _posSeIdx.gid && !r._indivTable), newTableNum)) {
+    appAlert(POS_VIP_GUEST_BLOCK_MESSAGE);
+    return;
+  }
+  // 1人だけ移るお客様の行（選ぶ画面で選んだ行）。無い・退席した行ならやり直し
+  const guestRow = vipChoice === 'guest' ? state.rows.find(r => r.gid === row.gid && r.id === guestRowId && !_posGuestIsDeparted(r)) : null;
+  if (vipChoice === 'guest' && (!guestRow || !isVipSeatRow({ tableNum: newTableNum }, cfg))) return;
   // 移動先が埋まっているときだけ確認する。キャンセルならモーダルを閉じずに戻る（卓を選び直せる）
   if (newTableNum !== oldTableNum && !vipChoice && !posConfirmTableOccupied(newTableNum, row.gid, () => posApplySlipEdit())) return;
-  // 通常席からVIP席へ移すときは、「途中から移った」か「卓を間違えていた」かを選ばせる。閉じたら保存せず、伝票設定の画面に戻る
+  // 通常席からVIP席へ移すときは、「途中から移った」か「卓を間違えていた」か（2名以上なら「1人だけ移った」も）を選ばせる。閉じたら保存せず、伝票設定の画面に戻る
   if (!vipChoice && posVipMoveNeedsChoice(row, newTableNum)) {
-    posVipMoveOpenPicker(row, newTableNum, choice => posApplySlipEdit(choice), null);
+    posVipMoveOpenPicker(row, newTableNum, (choice, rowId) => posApplySlipEdit(choice, rowId), null, { allowGuest: true });
     return;
   }
 
   pushUndo();
-  state.rows.filter(r => r.gid === _posSeIdx.gid).forEach(r => {
-    if (!r._indivTable) r.tableNum = newTableNum;
-  });
+  if (vipChoice !== 'guest') {
+    state.rows.filter(r => r.gid === _posSeIdx.gid).forEach(r => {
+      if (!r._indivTable) r.tableNum = newTableNum;
+    });
+  }
   _posSetCurrentGuestCount(row, cnt);
   row.source   = source;
   row.posColor = colorObj.hex;
@@ -18123,8 +18453,10 @@ function posApplySlipEdit(vipChoice) {
   row.firstRepeat = !!_posSeIdx.firstRepeat;
   row.startMin = _posSeIdx.startMin;
   row.endMin   = _posSeIdx.startMin + oldDur;
-  if (newTableNum !== oldTableNum) posVipMoveRecord(row, oldTableNum, vipChoice);   // 残り時間は終了時刻を直したあとで数える
-  if (String(row.tableNum ?? '') !== oldTableNum || (Number(row.gcount) || 1) !== oldGcount) syncVipFeeOrder(row);
+  if (vipChoice === 'guest') posVipGuestMoveRecord(row, guestRow, newTableNum);   // 卓は選んだお客様の行だけ動かす。残り時間は終了時刻を直したあとで数える
+  else if (newTableNum !== oldTableNum) posVipMoveRecord(row, oldTableNum, vipChoice);   // 残り時間は終了時刻を直したあとで数える
+  if (String(row.tableNum ?? '') !== oldTableNum || (Number(row.gcount) || 1) !== oldGcount || vipChoice === 'guest') syncVipFeeOrder(row);
+  posVipGuestMoveSync(row);   // 1人だけ移った伝票: 通常の卓へ戻した・VIP席どうしの移動・VIPのお客様の行が無いときの後始末
 
   saveState();
   document.getElementById('pos-se-overlay')?.remove();
@@ -18685,6 +19017,17 @@ function _posOrderSlipPanelCore(r) {
   const status = _posFloorStatus(timer);
   const setOrders = orders.filter(o => o.category === 'set');
   const otherOrders = orders.filter(o => o.category !== 'set');
+  // 1人だけVIP席へ移った伝票（未精算）は、各行に席の列を足す。明細には「V／通」ボタン（押すとVIP席の分／通常席の分を入れ替える）。自動のVIP明細・延長の基本料の行には出さない
+  const seatCol = vipGuestMoveActive(r, cfg) && !r.settled;
+  const lineCls = seatCol ? 'pos-order-slip-line has-seat-col' : 'pos-order-slip-line';
+  const seatCell = o => {
+    if (!seatCol) return '';
+    if (o.vipAuto === true) return '<span></span>';
+    const vip = o.vipSeat === true;
+    const title = vip ? '通常席の分にする' : 'VIP席の分にする';
+    return '<button type="button" class="pos-slip-line-seat' + (vip ? ' is-vip' : '') + '" title="' + title + '" aria-label="' + title + '"'
+      + ' onclick="event.stopPropagation();posVipSeatToggle(&quot;' + escAttr(String(r.gid)) + '&quot;,&quot;' + escAttr(String(o.id)) + '&quot;)">' + (vip ? 'V' : '通') + '</button>';
+  };
   const orderLine = o => {
     const q = Number(o.qty) || 1;
     const setTime = o.category === 'set' && typeof o.startMin === 'number' && typeof o.endMin === 'number'
@@ -18692,10 +19035,11 @@ function _posOrderSlipPanelCore(r) {
       : '';
     const taxMark = o.taxIncluded ? '<small class="pos-order-slip-taxmark">(込)</small>' : '';
     // オーダー由来の明細だけ1タッチ削除できる（2026-07-20 オーナー指示）
-    return '<div class="pos-order-slip-line">'
+    return '<div class="' + lineCls + '">'
       + '<span class="pos-order-slip-qty">' + q + '</span>'
       + '<span class="pos-order-slip-name">' + escHtml(o.name) + setTime + taxMark + '</span>'
       + '<span class="pos-order-slip-amt">¥' + posMoney(posOrderLineAmount(o, orderPricing)) + '</span>'
+      + seatCell(o)
       + '<button type="button" class="pos-slip-line-delete" title="この明細を削除" aria-label="この明細を削除"'
       + ' onclick="event.stopPropagation();posDeleteSlipOrder(&quot;' + escAttr(String(r.gid)) + '&quot;,&quot;' + escAttr(String(o.id)) + '&quot;)">×</button>'
       + '</div>';
@@ -18710,10 +19054,11 @@ function _posOrderSlipPanelCore(r) {
       : '<span></span>';
     // extra: 空場内の繰延上乗せ（延長ラウンド単位の定額）。qtyに掛けず金額へ直接加算する。
     const lineTotal = (Number(item.amount) || 0) * q + (Number(item.extra) || 0);
-    return '<div class="pos-order-slip-line">'
+    return '<div class="' + lineCls + '">'
       + '<span class="pos-order-slip-qty">' + q + '</span>'
       + '<span class="pos-order-slip-name">' + escHtml(item.label) + '</span>'
       + '<span class="pos-order-slip-amt">¥' + posMoney(lineTotal) + '</span>'
+      + (seatCol ? '<span></span>' : '')
       + cell
       + '</div>';
   };
@@ -19758,7 +20103,7 @@ function posDepartFreeGuest() {
     return '<button type="button" class="pos-drink-cast-btn" style="width:100%;min-height:48px;margin-top:8px" onclick="' + escAttr(call) + '">' + escHtml(_posGuestLabel(first, r)) + '</button>';
   }).join('');
   document.getElementById('pos-departed-guest-overlay')?.remove();
-  document.body.insertAdjacentHTML('beforeend', '<div class="pos-co-overlay" id="pos-departed-guest-overlay"><div class="pos-drink-pick" style="max-width:500px;width:94%"><div class="pos-drink-pick-head"><span>帰ったお客様を選択</span><button type="button" class="pos-drink-pick-close" onclick="document.getElementById(\'pos-departed-guest-overlay\').remove()">×</button></div><div style="padding:18px">指名なしの退席として記録します（課金人数 −1。指名料は続きます）。選んだお客様に付いていたキャストは在卓から外れ、行の延長欄に❌が出ます。' + buttons + '</div></div></div>');
+  document.body.insertAdjacentHTML('beforeend', '<div class="pos-co-overlay" id="pos-departed-guest-overlay"><div class="pos-drink-pick" style="max-width:500px;width:94%"><div class="pos-drink-pick-head"><span>帰ったお客様を選択</span><button type="button" class="pos-drink-pick-close" onclick="document.getElementById(\'pos-departed-guest-overlay\').remove()">×</button></div><div style="padding:18px">人数だけ減らします（次の延長から1名分減ります。指名料は止まりません）。選んだお客様に付いていたキャストは在卓から外れ、行の延長欄に❌が出ます。' + buttons + '</div></div></div>');
 }
 function _posConfirmFreeDeparted(gid, rowId) {
   const first = state.rows.find(r => r.gid === gid && r.isFirst);
@@ -19812,21 +20157,22 @@ function posOpenDepartedModal() {
   const desigBtns = desigs.map(d => {
     const isDep = departed.includes(d.cast);
     return rowBtn('posToggleDeparted(&quot;' + esc(d.cast) + '&quot;)', isDep ? ' onslip' : '',
-      escHtml(d.cast + '（' + d.role + '）の指名のお客様') + (isDep ? '　✓退席中' : ''),
-      '課金人数 −1／' + escHtml(d.cast) + 'の延長指名料も停止');
+      escHtml(d.cast + '（' + d.role + '）のお客様が帰った') + (isDep ? '　✓退席中' : ''),
+      '次の延長から1名分減り、' + escHtml(d.cast) + 'の延長指名料も付きません');
   }).join('');
   const freeDep = departed.filter(d => !d).length;
   const freeGuests = _posFreeDepartedRowIds(first)
     .map(id => state.rows.find(r => r.gid === first.gid && r.id === id)).filter(Boolean)
     .map(r => _posGuestLabel(first, r));
+  /* 人数だけ減らす欄（2026-12-23 オーナー「日本語が分かりづらい」。元は「指名なしのお客様の退席」と −／＋。
+     指名のあるお客様にも使う欄なので名前を効果そのものにし、ボタンは記号をやめて言葉にした。動きは同じ） */
+  const freeStepBtn = 'height:46px;padding:0 12px;border-radius:8px;border:1px solid var(--bdr2);background:var(--sur3);color:var(--tx);font-size:15px;font-weight:800;cursor:pointer;white-space:nowrap';
   const freeBtn = '<div class="pos-drink-cast-btn special" style="width:100%;height:auto;padding:14px 16px">'
-    + '<div style="display:grid;grid-template-columns:52px 1fr 52px;align-items:center;gap:10px">'
-    + '<button type="button" onclick="posAdjustDepartedFree(-1)" aria-label="指名なし退席を1名減らす"'
-    + ' style="height:46px;border-radius:8px;border:1px solid var(--bdr2);background:var(--sur3);color:var(--tx);font-size:24px;font-weight:800;cursor:pointer">−</button>'
-    + '<span style="font-size:16px;font-weight:800;text-align:center">指名なしのお客様の退席 ' + freeDep + '名</span>'
-    + '<button type="button" onclick="posDepartFreeGuest()" aria-label="指名なしで帰ったお客様を選ぶ"'
-    + ' style="height:46px;border-radius:8px;border:1px solid var(--bdr2);background:var(--sur3);color:var(--tx);font-size:24px;font-weight:800;cursor:pointer">＋</button>'
-    + '</div><div style="margin-top:8px;font-size:12.5px;color:var(--tx3);font-weight:400;text-align:center;line-height:1.6">課金人数 −1 のみ（指名料は継続）。＋で帰ったお客様を選びます'
+    + '<div style="font-size:16px;font-weight:800;text-align:center;line-height:1.4">人数だけ減らす（指名料はそのまま）　' + freeDep + '名</div>'
+    + '<div style="display:grid;grid-template-columns:1fr 2fr;gap:10px;margin-top:10px">'
+    + '<button type="button" onclick="posAdjustDepartedFree(-1)" style="' + freeStepBtn + '">1名戻す</button>'
+    + '<button type="button" onclick="posDepartFreeGuest()" style="' + freeStepBtn + '">帰った人を選ぶ</button>'
+    + '</div><div style="margin-top:8px;font-size:12.5px;color:var(--tx3);font-weight:400;text-align:center;line-height:1.6">次の延長から1名分減ります。指名料は止まりません'
     + (freeGuests.length ? '<br><span style="color:var(--tx2)">退席中：' + escHtml(freeGuests.join('、')) + '</span>' : '') + '</div></div>';
   const html = '<div class="pos-co-overlay" id="pos-departed-overlay" onclick="if(event.target===this)posDepartedClose()">'
     + '<div class="pos-drink-pick" style="max-width:500px;width:94%">'
@@ -19839,12 +20185,14 @@ function posOpenDepartedModal() {
         + '<span style="color:var(--gold2,#d4aa50)">・セット料金は自動では入りません（必要ならオーダーから追加）</span><br>'
         + '<span style="color:var(--gold2,#d4aa50)">・次の延長から延長料金は' + _posExtSeats(row) + '名分になります</span></div>'
       : '')
+    + '<div style="margin-bottom:12px;font-size:13.5px;font-weight:700;line-height:1.6">帰ったお客様を選んでください。次の延長から、その分の料金が付かなくなります。</div>'
     + '<div style="display:flex;flex-direction:column;gap:12px">'
     + (desigBtns || '') + freeBtn + '</div>'
     + '<div style="margin-top:16px;padding:13px 16px;background:var(--sur3);border-radius:8px;font-size:13.5px;font-weight:700;line-height:1.5">'
-    + '入店 ' + (row.gcount || 1) + '名 → 次の延長から <span style="color:var(--gold2)">' + _posExtSeats(row) + '名分</span>で課金'
+    + '入店 ' + (row.gcount || 1) + '名。次の延長は <span style="color:var(--gold2)">' + _posExtSeats(row) + '名分</span>の料金です'
     + (departed.length ? '（退席 ' + departed.length + '名）' : '') + '</div>'
-    + '<div style="margin-top:12px;color:var(--tx3);font-size:12px;line-height:1.7">指名料を取り続ける場合は「指名なしのお客様」を＋で追加。−で最後に退席にした1名を取り消せます</div>'
+    // 名前のボタン（指名のお客様）が出ている伝票にだけ出す。フリーだけの伝票には当てはまらない説明なので
+    + (desigBtns ? '<div style="margin-top:12px;color:var(--tx3);font-size:12px;line-height:1.7">指名のお客様が帰っても延長指名料を取り続けるときは、「人数だけ減らす」を使います。名前のボタンは、もう一度押すと取り消せます</div>' : '')
     + '<button type="button" class="pos-drink-cast-btn special" onclick="posAddGuest()"'
     + ' style="width:100%;height:auto;margin-top:18px;padding:16px 20px;font-size:16px;font-weight:800">➕ 来客追加（+1名）</button>'
     + '<div style="margin-top:8px;color:var(--tx3);font-size:12px;line-height:1.6">セット料金は自動で追加されません。オーダーから追加してください</div>'
@@ -29403,6 +29751,7 @@ async function posOrderEditDeleteExt(extIdx, opts) {
   if (Array.isArray(row.extRecordOnly)) row.extRecordOnly[extIdx] = false;
   if (Array.isArray(row.extLabels)) row.extLabels[extIdx] = '';   // 行（品目名）の記録も消す
   if (Array.isArray(row.extAt)) row.extAt[extIdx] = '';           // 延長を入れた時刻の記録も消す
+  if (Array.isArray(row.extVip)) row.extVip[extIdx] = '';         // 1人だけVIP席へ移った伝票の、その回の印も消す
   // 終了時刻を延長削除ぶん戻す（calcEndMin = 開始+セット+延長合計）
   if (typeof calcEndMin === 'function') {
     const newEnd = calcEndMin(row);
@@ -29531,7 +29880,18 @@ function _posExtTrial(row, extMin, trialCasts = [], extIdx) {
   const emptyJonaiExtra = (typeof _emptyJonaiForRound === 'function') ? _emptyJonaiForRound(row, idx, seatCount, nextRoundNo) : 0;
   // VIP席の延長ごとの利用料：次の延長で増える分（按分ONなら延長分数に比例）。実際に延長した後の伝票（syncVipFeeOrder）と同じ式。
   const vipFeeExtra = (typeof vipFeeExtIncrement === 'function') ? vipFeeExtIncrement(row, cfg, extMin) : 0;
-  const t = _posComputeTotals(calcBill(row).subtotal, posOrders(row), extPriceTotal + enchoshimeiExtra + emptyJonaiExtra + vipFeeExtra, row);
+  let extraTaxable = extPriceTotal + enchoshimeiExtra + emptyJonaiExtra + vipFeeExtra;
+  if (typeof vipGuestMoveActive === 'function' && vipGuestMoveActive(row, cfg)) {
+    // 1人だけVIP席へ移った伝票: 次に足す額をVIP席の段と通常席の段に分けて渡す（延長を入れた後の実際の会計 _posExtBaseSplit・自動の指名料・VIP席利用料と同じ分け方）
+    let vipPart = 0;
+    if (_vipGuestRowInPlay(row)) {
+      if (cfg.extBasePerSeat !== false) vipPart += extPrice;   // 延長の基本料のVIPのお客様の1席分
+      Object.keys(_castType).forEach(cast => { if (!cast.startsWith('__') && posVipGuestCastSide(row, cast) === 'vip') vipPart += _ef2(_castType[cast]) * _feeSeatMul; });
+    }
+    vipPart += vipFeeExtra;   // 退席していれば vipFeeExtIncrement が0
+    extraTaxable = { before: extraTaxable - vipPart, after: vipPart };
+  }
+  const t = _posComputeTotals(calcBill(row).subtotal, posOrders(row), extraTaxable, row);
   const advance = (typeof _posAdvancePrincipal === 'function') ? _posAdvancePrincipal(row) : 0;
   const dueCash = Math.max(0, t.cash - advance);
   const dueCard = ceilAddRate(dueCash, cfg.cardFeeRate || 0, cfg.cardFeeRound || 100);
@@ -29877,12 +30237,13 @@ function _receiptMergedOrderLines(orders, orderPricing) {
 /* 途中からVIP席へ移った伝票の会計伝票を、上（移る前）と下（移った後）の2段に分けるための情報。効いていない伝票は null（今までの1段のまま）。
    段の小計・税サ・率は posOrderPricing の sections をそのまま使う（表示側で計算し直さない）。印刷とお客様に見せる画面が同じ行を使う。 */
 function _receiptMoveSections(row, orderPricing) {
-  if (!vipMoveActive(row, cfg) || !orderPricing || !orderPricing.sections) return null;
+  const guestOn = vipGuestMoveActive(row, cfg);
+  if ((!guestOn && !vipMoveActive(row, cfg)) || !orderPricing || !orderPricing.sections) return null;
   const first = _vipMoveFirstRow(row);
-  const move = first.vipMove;
+  const move = guestOn ? first.vipGuestMove : first.vipMove;
   const sec = orderPricing.sections;
   const fromName = _vipMoveTableName(move.from);
-  const nowName = _vipMoveTableName(first.tableNum);
+  const nowName = _vipMoveTableName(guestOn ? move.seat : first.tableNum);   // 1人だけ移った伝票の見出しは、先頭行の卓ではなく移った先の席
   const since = move.atMin != null && move.atMin !== '' ? ' ' + minToHHMM(Number(move.atMin)) + 'から' : '';
   return {
     move,
@@ -29938,7 +30299,7 @@ function _receiptDetailRowsCore(row, minRows, showSetTime = true) {
   if (sections) {
     // 途中からVIP席へ移った伝票: 移る前（通常席）と移った後（VIP席）の2段。同じ品を紙の上でまとめるのも段の中だけ。特殊項目は一番下
     const regular = orders.filter(o => o.category !== 'special');
-    const isAfter = o => vipMoveOrderAfter(o, sections.move);
+    const isAfter = o => vipSplitOrderAfter(o, row);
     [['before', regular.filter(o => !isAfter(o))], ['after', regular.filter(isAfter)]].forEach(([side, list]) => {
       const sec = sections[side];
       itemRows.push(_receiptSectionHeadTr(sec.title));
@@ -30010,7 +30371,7 @@ function _receiptCategoryRowsCore(row) {
   if (!sections) return groupRows(orders, _posSeatLineItems(row));
   // 途中からVIP席へ移った伝票: 移る前（通常席）と移った後（VIP席）の2段。特殊項目は一番下に別の行で出す
   const regular = orders.filter(o => o.category !== 'special');
-  const isAfter = o => vipMoveOrderAfter(o, sections.move);
+  const isAfter = o => vipSplitOrderAfter(o, row);
   const parts = [['before', regular.filter(o => !isAfter(o))], ['after', regular.filter(isAfter)]].map(([side, list]) => {
     const sec = sections[side];
     return _receiptSectionHeadTr(sec.title) + groupRows(list, _posSeatLineItems(row, side))
@@ -30472,6 +30833,19 @@ async function posAddItem(name, amount, category, spShares) {
   const desigType = _POS_DESIG_CAT_TYPE[category];
   const desigCast = String(name).includes(':') ? String(name).slice(String(name).indexOf(':') + 1) : String(name);
   const first = state.rows.find(r => r.gid === row.gid && r.isFirst) || row;
+  // 1人だけVIP席へ移った伝票: どちらの席の分か決める（仕様 6）。効いていない伝票は vipSeatFlag = undefined のまま＝今までと何も変えない。
+  // 自動で決まらない注文は、手作りの選ぶ画面で聞く。閉じたら何も足さない（false を返す）。聞いている間に伝票が変わったら足さない
+  let vipSeatFlag;
+  const guestMv = (typeof vipGuestMoveActive === 'function' && vipGuestMoveActive(first, cfg)) ? first.vipGuestMove : null;   // typeof: posAddItem だけを切り出して動かすテストで未定義でも落とさない
+  if (guestMv && category !== 'extension') {
+    const guessAmt = category === 'special' ? 0 : Number(amount) || 0;
+    vipSeatFlag = posVipSeatDecide(first, name, category, guessAmt, arguments[4], spShares);
+    if (vipSeatFlag === null) {
+      vipSeatFlag = await posVipSeatAsk(first);
+      if (vipSeatFlag === null) return false;
+      if (!state.rows.includes(first) || first.settled || first.vipGuestMove !== guestMv) return false;
+    }
+  }
   const retarget = desigType && (first.designationRetargets || []).find(d => d.cast === desigCast && d.type === desigType);
   let selectedTarget;
   if (retarget) {
@@ -30549,7 +30923,8 @@ async function posAddItem(name, amount, category, spShares) {
       (Number(o.defer) || 0) === (Number(deferVal) || 0) &&
       (Number(o.fromRound) || 0) === fromRoundVal &&
       (o.cost === undefined ? undefined : Number(o.cost)) === costVal && (o.marginBack === true) === marginFlag &&
-      (newAfter === null || vipMoveOrderAfter(o, vipMv) === newAfter));
+      (newAfter === null || vipMoveOrderAfter(o, vipMv) === newAfter) &&
+      (vipSeatFlag === undefined || (o.vipSeat === true) === vipSeatFlag));
     if (existing) {
       existing.qty = (Number(existing.qty) || 1) + 1;
       if (spShares) {
@@ -30569,6 +30944,7 @@ async function posAddItem(name, amount, category, spShares) {
       if (isSpecial) { order.specialMode = specialMode; order.specialValue = specialValue; }
       if (isEmptyJonai) order.defer = deferVal;
       if (isEmptyJonai && fromRoundVal) order.fromRound = fromRoundVal;
+      if (vipSeatFlag === true) order.vipSeat = true;   // 1人だけ移った伝票: VIP席の段の明細（通常席の段は印を付けない）
       if (costVal !== undefined) order.cost = costVal;
       if (marginFlag) order.marginBack = true;
       orders.push(order);
@@ -30622,6 +30998,7 @@ async function posAddItem(name, amount, category, spShares) {
       if (!Array.isArray(row.extAt)) row.extAt = [];
       while (row.extAt.length <= slot) row.extAt.push('');
       row.extAt[slot] = Date.now();
+      posVipGuestExtStamp(first, slot);   // 1人だけVIP席へ移った伝票: この回にVIPのお客様の1席分がVIP席として入るかを刻む
       // 押した行の品目名を先頭行 row.extLabels[slot] に記録する（金額はこの名前で表の行を引く。同組の他の行には写さない）。
       if (byRow) {
         if (!Array.isArray(row.extLabels)) row.extLabels = [];
@@ -30939,7 +31316,7 @@ async function posConfirmCastSplit() {
   // shares を確定値（整数円）に正規化
   casts.forEach(c => { s.shares[c] = Math.round(Number(s.shares[c]) || 0); });
   // 明細は満額1行（誰が折半したかは品名に付記。コロン禁止 → 集計対象外のまま）
-  await posAddItem(s.name + '（折半 ' + casts.join('・') + '）', s.amount, s.category, s.shares, { menuName:s.name });
+  if ((await posAddItem(s.name + '（折半 ' + casts.join('・') + '）', s.amount, s.category, s.shares, { menuName:s.name })) === false) return;   // 1人だけ移った伝票で席を選ばずに閉じたときは足さない（折半の画面は開いたまま）
   const detail = casts.map(c => c + ' +¥' + s.shares[c].toLocaleString()).join(' / ');
   posCastSplitClose();
   // 日計表を開いていれば即反映
@@ -33484,7 +33861,7 @@ function renderSettingsPanel() {
               <label style="display:flex;align-items:center;gap:7px;cursor:pointer;font-size:13px;min-height:44px">
                 <input type="checkbox" id="cfg-vipMidMoveEnabled" ${cfg.vipMidMoveEnabled === true ? 'checked' : ''}> 途中から VIP 席へ移ったお客様は、移った時刻から VIP 料金と税サを数える
               </label>
-              <div class="settings-sub">オンにすると、伝票設定で通常の卓から VIP 席へ移すときに『途中から移った』か『卓を間違えていた』かを選べます</div>
+              <div class="settings-sub">オンにすると、伝票設定で通常の卓から VIP 席へ移すときに『途中から移った』か『卓を間違えていた』かを選べます。2名以上の伝票では、1人だけ VIP 席へ移すこともできます</div>
             </div>
           </div>
         </div>
