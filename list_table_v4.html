@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<meta name="app-version" content="1.1.143">
+<meta name="app-version" content="1.1.144">
 <title>リスト表 v4</title>
 <link rel="manifest" href="nightlist.webmanifest">
 <!-- 外部フォント読み込みは廃止（オフライン動作の保証＋店舗PCからの外部通信をセルフアップデートのみに限定）。
@@ -13680,6 +13680,8 @@ function _castRenameDailyClose(store, oldName, newName) {
   Object.values(store).forEach(record => {
     const frozen = record && typeof record === 'object' ? record.frozen : null;
     if (frozen && _castRenameField(frozen.castRows, 'castName', oldName, newName)) changed = true;
+    // 締めた給料を直す前の控え（32d）。名前が違うと「直す前に戻す」ができなくなる
+    if (record && record.payFix && _castRenameField(record.payFix.rows, 'castName', oldName, newName)) changed = true;
   });
   return changed;
 }
@@ -24879,6 +24881,10 @@ function _reportPeriodSwitchHtml() {
     + '.pay-bd-panel{padding:0;overflow:hidden}'
     + '.pay-ds-panel{width:min(640px,calc(100vw - 32px))}.pay-ds-table{width:100%;border-collapse:collapse;font-size:13px}.pay-ds-table th{padding:6px 8px;border-bottom:1px solid var(--bdr2);color:var(--tx3);font-size:11px;font-weight:700;text-align:left;white-space:nowrap}.pay-ds-table td{padding:7px 8px;border-bottom:1px solid var(--bdr);vertical-align:middle}.pay-ds-name{padding:6px 2px;border:0;background:none;color:var(--tx);font:inherit;font-weight:800;text-align:left;text-decoration:underline dotted;text-underline-offset:3px;cursor:pointer}.pay-ds-time{font-family:var(--mono);color:var(--tx2);white-space:nowrap}.pay-ds-net{font:800 14px var(--mono);color:var(--green);text-align:right;white-space:nowrap}.pay-ds-net small{display:block;margin-top:2px;font-size:11px;font-weight:400;color:var(--tx3);white-space:normal}.pay-ds-pending{color:#b56b00}.pay-ds-act{width:1%;text-align:right}.pay-ds-print{display:inline-flex;align-items:center;gap:5px;min-height:40px;padding:0 13px;border:1px solid #26977e;border-radius:8px;background:#167a65;color:#fff;font:inherit;font-size:13px;font-weight:800;white-space:nowrap;cursor:pointer}.pay-ds-print:focus-visible,.pay-ds-name:focus-visible{outline:2px solid var(--gold);outline-offset:2px}.pay-ds-empty{padding:24px;text-align:center;color:var(--tx3)}.pay-ds-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}'
     + '.pay-dsp-panel{width:min(380px,calc(100vw - 32px))}.pay-dsp-body{padding:12px 16px;background:var(--sur2);display:flex;justify-content:center}.pay-dsp-frame{display:block;width:300px;max-width:100%;height:min(62vh,640px);border:1px solid var(--bdr2);border-radius:4px;background:#fff;box-shadow:0 2px 10px rgba(0,0,0,.25)}.pay-dsp-actions{display:flex;justify-content:flex-end;gap:10px;padding:12px 16px;border-top:1px solid var(--bdr)}.pay-dsp-back{min-height:40px;padding:0 16px;border:1px solid var(--bdr2);border-radius:8px;background:var(--sur);color:var(--tx);font:inherit;font-size:13px;font-weight:700;cursor:pointer}.pay-dsp-back:focus-visible{outline:2px solid var(--gold);outline-offset:2px}'
+    + '.pay-fix-panel{width:min(1040px,calc(100vw - 32px));background:var(--sur)}.pay-fix-month{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:16px;padding:8px 16px;border-bottom:1px solid var(--bdr);color:var(--tx)}.pay-fix-month b{min-width:110px;text-align:center}'
+    + '.pay-fix-panel > .pay-bd-body{padding-top:0;max-height:none}.pay-fix-table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}.pay-fix-table th{position:sticky;top:0;background:var(--sur);padding:8px 6px;border-bottom:1px solid var(--bdr2);color:var(--tx3);font-size:11px;font-weight:700;text-align:right;white-space:nowrap}.pay-fix-table th:nth-child(-n+3){text-align:left}.pay-fix-all{display:flex;align-items:center;gap:5px;cursor:pointer;color:var(--tx)}.pay-fix-table td{padding:7px 6px;border-bottom:1px solid var(--bdr);vertical-align:middle;color:var(--tx)}.pay-fix-table input{width:22px;height:22px;cursor:pointer}.pay-fix-table input:disabled{cursor:not-allowed}'
+    + '.pay-fix-check{width:1%}.pay-fix-date{white-space:nowrap}.pay-fix-name{font-weight:800;min-width:90px;text-align:left}.pay-fix-name small{display:block;max-width:250px;margin-top:2px;font-size:11px;font-weight:400;color:#b56b00}.pay-fix-num{text-align:right;white-space:nowrap;color:var(--tx3)}.pay-fix-table td.pay-fix-num.is-changed b{color:var(--gold)}.pay-fix-diff{text-align:right;font-weight:800;white-space:nowrap}'
+    + '.pay-fix-sum{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 16px;padding:10px 16px;border-top:1px solid var(--bdr2);color:var(--tx)}.pay-fix-sum small{font-size:11px;color:var(--tx3)}.pay-fix-actions{flex:0 0 auto;display:flex;flex-wrap:wrap;align-items:center;justify-content:flex-end;gap:10px;padding:12px 16px;border-top:1px solid var(--bdr)}.pay-fix-actions button:disabled,.pay-fix-month button:disabled{opacity:.45;cursor:not-allowed}.pay-fix-restore{display:flex;align-items:center;gap:8px;margin-right:auto;min-width:0}.pay-fix-restore small{font-size:11px;color:var(--tx2);overflow-wrap:anywhere}'
     + '.pay-bd-head{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 16px;background:var(--sur2);border-bottom:1px solid var(--bdr2)}'
     + '.pay-bd-title{font-size:16px;font-weight:800;color:var(--tx)}.pay-bd-date{margin-top:2px;font-size:12px;color:var(--tx2)}'
     + '.pay-bd-close{display:flex;align-items:center;justify-content:center;flex:0 0 36px;width:36px;height:36px;padding:0;border:1px solid var(--bdr2);border-radius:8px;background:var(--sur);color:var(--tx);font-size:22px;cursor:pointer}'
@@ -26984,6 +26990,7 @@ function _payrollSectionHtml(src) {
     + '<div class="agg-box-head">'
     + '<h3>日計表 <span class="payroll-note">※時給は表示されません（キャスト管理で管理）／社交名を固定して横にスクロールできます</span>' + deductionNote + '</h3>'
     + '<div class="agg-box-actions">'
+    + closedPayFixButtonHtml(model.src)
     + '<button type="button" id="report-payroll-dayslip" onclick="payrollDaySlipOpenModal()">🧾 1日分の給与明細</button>'
     + '<button type="button" id="report-payroll-rules" onclick="payrollRulesOpenModal()">💴 給与計算ルール</button>'
     + '<button onclick="printReport()">🖨 印刷</button>'
@@ -27425,6 +27432,8 @@ function _dailyCloseNormalizeRecord(record) {
   out.withdrawSlipCount = Math.max(0, _dailyCloseNum(src.withdrawSlipCount));
   out.note = String(src.note || '');
   out.frozen = _dailyCloseNormalizeFrozen(src.frozen);
+  // 締めた日の給料を直す前の控え（32d）。戻す時に完全に同じ形へ戻すため、正規化せず写すだけ。無い記録は null
+  out.payFix = src.payFix && Array.isArray(src.payFix.rows) ? JSON.parse(JSON.stringify(src.payFix)) : null;
   return out;
 }
 
@@ -27623,6 +27632,7 @@ function dailyCloseReaggregateMonth(monthKey) {
     const payrollRows = computePayrollTable(settled, { dayKey, tt: src.tt, activeCasts: src.activeCasts });
     const rec = _dailyCloseNormalizeRecord(store[dayKey]);
     rec.frozen = { ..._dailyCloseLiveAuto(src, agg, payrollRows), closedAt: Date.now() };
+    rec.payFix = null;   // frozen を作り直したので、直す前の控え（32d）は使えない
     store[dayKey] = rec;
     count++;
   });
@@ -27724,6 +27734,7 @@ function dailyCloseLockForKey(dayKey, fromSnap) {
   const agg = computeReportAgg(settled);
   const payrollRows = computePayrollTable(settled, { dayKey, tt: src.tt, activeCasts: src.activeCasts });
   rec.frozen = { ..._dailyCloseLiveAuto(src, agg, payrollRows), closedAt: Date.now() };
+  rec.payFix = null;
   store[dayKey] = rec;
   return saveDailyClose(store);
 }
@@ -27740,6 +27751,7 @@ function dailyCloseUnlockForKey(dayKey) {
   const rec = _dailyCloseNormalizeRecord(store[dayKey]);
   if (_dailyCloseNormalizeFrozen(rec.frozen).closedAt <= 0) return false;
   rec.frozen = { ...rec.frozen, closedAt: 0 };
+  rec.payFix = null;
   store[dayKey] = rec;
   return saveDailyClose(store);
 }
@@ -27753,6 +27765,7 @@ function dailyCloseLockNow() {
   const agg = computeReportAgg(settled);
   const payrollRows = computePayrollTable(settled, { dayKey: src.dayKey, tt: src.tt, activeCasts: src.activeCasts });
   rec.frozen = { ..._dailyCloseLiveAuto(src, agg, payrollRows), closedAt: Date.now() };
+  rec.payFix = null;
   return _dailyCloseSaveCurrent(rec);
 }
 
@@ -27761,6 +27774,7 @@ function dailyCloseUnlockNow() {
   const rec = _dailyCloseCurrentRecord();
   if (_dailyCloseNormalizeFrozen(rec.frozen).closedAt <= 0) return false;
   rec.frozen = { ...rec.frozen, closedAt: 0 };
+  rec.payFix = null;
   return _dailyCloseSaveCurrent(rec);
 }
 
@@ -28915,6 +28929,359 @@ function dailyCloseLabelsSave() {
   _dailyCloseRerender();
   _dailyCloseLabelsClose();
   showToast('✏ 日次締めの名称を保存しました');
+}
+/* ================================================================
+   締めた日の給料を直す（2026-12-23）
+   仕様: .company/dev/specs/2026-12-23-nightlistdx-締めた日の給料を直す.md
+
+   締めた日の日次締め・月次成績表・給与明細は frozen.castRows を読むので、バックの計算の直しが届かない。
+   月ごとの窓で、選んだ日・人だけ、本指名・同伴・シャンパン（SP）などのバックを今の計算に直す。時給とドリンクの単価は締めた時のまま。
+   「再集計」（dailyCloseReaggregateMonth）は全員・全日を今の単価で作り直すので使わない。
+   保存では対象の人の行と castPayTotal だけを書き換える（ほかの行を1文字も変えないため、記録全体の正規化は通さない）。
+   直す前の行は record.payFix に残し、同じ窓の「直す前に戻す」で戻す。frozen を作り直す所では payFix を消す。
+================================================================ */
+
+function _payFixNum(value) { return Math.trunc(Number(value) || 0); }
+function _payFixCopy(value) { return JSON.parse(JSON.stringify(value)); }
+
+/* バックの本数・金額・SP・合計のどれかが違うか */
+function _payFixBackDiffers(before, after) {
+  const differs = (a = {}, b = {}) => Object.keys({ ...a, ...b }).some(key => _payFixNum(a[key]) !== _payFixNum(b[key]));
+  return differs(before.backCounts, after.backCounts) || differs(before.backAmounts, after.backAmounts)
+    || _payFixNum(before.sp) !== _payFixNum(after.sp) || _payFixNum(before.backTotal) !== _payFixNum(after.backTotal);
+}
+
+/* 純関数。締めた行 F と今の計算の行 C から、直した行 N を作る。items は今の控除の設定、spInBack はバック合計にSPを含むか。
+   戻り値 { row, changed（バックに差があるか）, blocked（直せない理由。直せるなら ''） } */
+function closedPayFixRow(F, C, { items = [], rateRound, spInBack = true } = {}) {
+  const row = _payFixCopy(F);
+  const oldCounts = F.backCounts || {};
+  const oldAmounts = F.backAmounts || {};
+  const newCounts = C.backCounts || {};
+  const counts = { ...oldCounts };
+  const amounts = { ...oldAmounts };
+  Object.keys(newCounts).forEach(key => {
+    if (key === '本指' || key === '同伴') {
+      counts[key] = _payFixNum(newCounts[key]);
+      amounts[key] = _payFixNum((C.backAmounts || {})[key]);
+      return;
+    }
+    // 締めた時に数えていない分は足さない（単価0で締めたドリンクは、本数があれば金額0のまま）
+    const count = _payFixNum(oldCounts[key]);
+    if (count < 1) return;
+    counts[key] = _payFixNum(newCounts[key]);
+    amounts[key] = Math.round(_payFixNum(oldAmounts[key]) * counts[key] / count);
+  });
+  row.backCounts = counts;
+  row.backAmounts = amounts;
+  row.sp = _payFixNum(C.sp);
+  row.backTotal = Object.values(amounts).reduce((sum, value) => sum + _payFixNum(value), spInBack ? row.sp : 0);
+  row.dailyPay = _payFixNum(F.dailyPay) + (row.backTotal - _payFixNum(F.backTotal));
+
+  const changed = _payFixBackDiffers(F, row);
+
+  let blocked = '';
+  // 締めた時の合計が、今の数え方（SPを含むか）で足し直した額と違う日は、数え方そのものが変わっている（2026-09-30 より前の「商品B」など）。
+  // そのまま直すと、正しかったバックが消える
+  const closedSum = Object.values(oldAmounts).reduce((sum, value) => sum + _payFixNum(value), spInBack ? _payFixNum(F.sp) : 0);
+  if (closedSum !== _payFixNum(F.backTotal)) blocked = '締めた時とバックの数え方が違うため、直せません';
+  let deductionDelta = 0;
+  const rateYen = (pay, rate) => payrollRoundRateDeduction(Math.max(0, _payFixNum(pay)) * rate / 100, rateRound);
+  (row.deductions || []).forEach(item => {
+    // 手で直した額（auto と違う）と、率%以外の控除は締めた時のまま
+    if (item.mode !== 'rate' || _payFixNum(item.amount) !== _payFixNum(item.auto)) return;
+    const setting = items.find(entry => String(entry?.key || '') === item.key && entry?.mode === 'rate');
+    const rate = setting ? Number(setting.value) || 0 : 0;
+    if (rateYen(F.dailyPay, rate) !== _payFixNum(item.auto)) {
+      if (!blocked) blocked = '「' + item.label + '」の率か端数の設定が締めた時と違うため、直せません';
+      return;
+    }
+    const next = rateYen(row.dailyPay, rate);
+    deductionDelta += next - _payFixNum(item.amount);
+    item.amount = next;
+    item.auto = next;
+  });
+  row.deductionTotal = _payFixNum(F.deductionTotal) + deductionDelta;
+  row.netPay = row.dailyPay - row.deductionTotal;
+  const sales = _payFixNum(F.sales);
+  row.kyuuritsu = sales > 0 ? Math.trunc(row.dailyPay / sales * 100) : 0;
+  return { row, changed, blocked };
+}
+
+/* その日・その人を含む確定済みの給与明細があれば、その期間の月（締め日のある月）。無ければ 0 */
+function closedPayFixConfirmedMonth(payslips, dayKey, castName) {
+  const key = Object.keys(payslips || {}).find(entry => {
+    const m = /^(\d{8})_(\d{8})_([\s\S]*)$/.exec(entry);
+    return !!m && m[3] === castName && m[1] <= dayKey && dayKey <= m[2];
+  });
+  return key ? Number(key.slice(13, 15)) : 0;
+}
+function _payFixConfirmedReason(month) { return month + '月分の給与明細が確定済みです。先に確定を解除してください'; }
+
+/* 締めた過去の営業日の記録か（今日・締めていない日は直さない） */
+function _closedPayFixIsClosedPast(dayKey, record) {
+  return !!dayKey && dayKey < getBizDayKey() && dayKey !== getLoadedDayKey()
+    && !!record && !!record.frozen && Number(record.frozen.closedAt) > 0 && Array.isArray(record.frozen.castRows);
+}
+
+/* その日を締めた時のドリンクの数え方（指名・フリーをまとめる／分ける）に合わせて計算する。
+   今の設定のまま計算すると本数のキーが締めた行と合わず、消えるはずのドリンクが残る */
+function _closedPayFixCurrentRows(record, settled, opts) {
+  const keys = record.frozen.castRows.flatMap(row => Object.keys(row.backCounts || {}));
+  const merged = keys.some(payrollMergedDrinkKey);
+  if (merged === keys.some(payrollSplitDrinkKey)) return computePayrollTable(settled, opts);
+  const setting = cfg.payrollMergeDrinks;
+  cfg.payrollMergeDrinks = merged;
+  try { return computePayrollTable(settled, opts); } finally { cfg.payrollMergeDrinks = setting; }
+}
+
+/* 1日分の差がある人: { dayKey, castName, before, after, blocked, counted（castPayTotal に入る人か） }（保存しない） */
+function _closedPayFixDayPeople(dayKey, record, snap, context) {
+  const settled = (Array.isArray(snap.rows) ? snap.rows : []).filter(row => row.isFirst && row.settled);
+  const current = _closedPayFixCurrentRows(record, settled, { dayKey, tt: snap.timetableSnap || {}, activeCasts: Array.isArray(snap.activeCasts) ? snap.activeCasts : [] });
+  const byName = new Map(current.map(row => [row.castName, row]));
+  const people = [];
+  record.frozen.castRows.forEach(F => {
+    const C = byName.get(F.castName);
+    // 本数の欄が無い行は、締めたあとに日払いだけで足された子（dailyCloseSyncNibarai）。時間給が無いので直す対象にしない
+    if (!C || !Object.prototype.hasOwnProperty.call(F.backCounts || {}, '本指')) return;
+    // 一度直した人は、最初に締めた時の行から計算する（直した行からだと、0本になったドリンクなどの単価が分からない）
+    const first = record.payFix && Array.isArray(record.payFix.rows) ? record.payFix.rows.find(row => row.castName === F.castName) : null;
+    const result = closedPayFixRow(first ? { ...first, nibarai: F.nibarai } : F, C, context.options);
+    if (!_payFixBackDiffers(F, result.row)) return;
+    if (result.blocked && _payFixNum(F.backTotal) === result.row.backTotal) return;   // 直せないうえに合計も同じなら、並べても選べず紛らわしい
+    const month = closedPayFixConfirmedMonth(context.payslips, dayKey, F.castName);
+    const blocked = month ? _payFixConfirmedReason(month)
+      : context.unreadable ? '給与明細のデータを読めないため、直せません'
+      // 完全に削除した子は個別の単価が残っていないので、今の計算の本指名・同伴は当てにできない
+      : !context.roster.has(F.castName) ? '名簿から削除されているため、単価がわからず直せません'
+      : result.blocked;
+    people.push({ dayKey, castName: F.castName, before: F, after: result.row, blocked, counted: !!F.roundedOut || C.manualOnly === true });
+  });
+  return people;
+}
+
+/* その月（YYYYMM）の「直すとどうなるか」を今の控えと設定から作る（保存しない）。時給ロック中は null。
+   people は差がある所だけで日付順。fixed は直してある所 { dayKey, castName, missing（締めた記録にその人の行が無い） }。store は読んだ日次締め（保存に使う） */
+function closedPayFixPlan(monthKey) {
+  const month = String(monthKey || '').slice(0, 6);
+  if (wageLockActive() || month.length !== 6) return null;
+  const store = loadDailyClose();
+  // 控えの読み込みは重いので、月の分をまとめて1回だけ読む
+  const snaps = new Map();
+  loadBackups().forEach(snap => { if (snap && !snaps.has(snap.dayKey)) snaps.set(snap.dayKey, snap); });
+  const context = {
+    payslips: loadPayslips(),
+    unreadable: Persist.failedReads.has('payslips'),
+    roster: new Set([...(state.allCasts || []), ...(state.activeCasts || []), ...(state.retiredCasts || []), ...Object.keys(state.castProfiles || {})]),
+    options: {
+      items: Array.isArray(cfg.payrollDeductions) ? cfg.payrollDeductions : [],
+      rateRound: cfg.payrollRateDeductionRound,
+      spInBack: _payrollCfg().payrollSpInBackTotal,
+    },
+  };
+  const people = [];
+  const fixed = [];
+  Object.keys(store).filter(key => key.slice(0, 6) === month).sort().forEach(dayKey => {
+    const record = store[dayKey];
+    if (record && record.payFix && Array.isArray(record.payFix.rows)) {
+      const names = new Set((record.frozen?.castRows || []).map(row => row.castName));
+      record.payFix.rows.forEach(row => fixed.push({ dayKey, castName: row.castName, missing: !names.has(row.castName) }));
+    }
+    if (!_closedPayFixIsClosedPast(dayKey, record)) return;
+    const snap = snaps.get(dayKey);
+    if (snap) people.push(..._closedPayFixDayPeople(dayKey, record, snap, context));
+  });
+  return { month, people, fixed, store };
+}
+
+function _payFixPicked(plan, picks) {
+  return plan.people.filter(person => !person.blocked && picks.some(pick => pick.dayKey === person.dayKey && pick.castName === person.castName));
+}
+function _payFixDayCount(list) { return new Set(list.map(item => item.dayKey)).size; }
+
+/* 選んだ所（{ dayKey, castName } の並び）だけを直す。全部の日を1回で書くので、失敗したら1日も変わらない。直した件数、できなければ 0 */
+function closedPayFixApply(monthKey, picks) {
+  const plan = closedPayFixPlan(monthKey);
+  const targets = plan ? _payFixPicked(plan, picks) : [];
+  if (!targets.length) return 0;
+  targets.forEach(person => {
+    const record = plan.store[person.dayKey];
+    const frozen = record.frozen;
+    // 2回目以降に直しても、最初に締めた時の数字を残す
+    const keep = record.payFix && Array.isArray(record.payFix.rows)
+      ? record.payFix : { castPayTotal: frozen.castPayTotal, rows: [] };
+    const index = frozen.castRows.findIndex(row => row.castName === person.castName);
+    if (!keep.rows.some(row => row.castName === person.castName)) keep.rows.push(_payFixCopy(frozen.castRows[index]));
+    if (person.counted) frozen.castPayTotal = _payFixNum(frozen.castPayTotal) + person.after.dailyPay - _payFixNum(person.before.dailyPay);
+    frozen.castRows[index] = person.after;
+    record.payFix = keep;
+  });
+  return saveDailyClose(plan.store) ? targets.length : 0;
+}
+
+/* 「直す前に戻す」が押せない理由。押せるなら ''。一部の日だけ戻ることが無いよう、1件でも戻せなければ止める。fixed は closedPayFixPlan の fixed */
+function closedPayFixRestoreBlocked(fixed) {
+  const payslips = loadPayslips();
+  if (Persist.failedReads.has('payslips')) return '給与明細のデータを読めないため、戻せません';
+  for (const item of fixed) {
+    if (item.dayKey === getLoadedDayKey()) return _payFixDateLabel(item.dayKey) + 'のリストを読み込んでいる間は戻せません。今日のリストに戻してから押してください';
+    if (item.missing) return _payFixDateLabel(item.dayKey) + 'の日次締めに' + item.castName + 'の行が無いため、戻せません';
+    const month = closedPayFixConfirmedMonth(payslips, item.dayKey, item.castName);
+    if (month) return item.castName + ': ' + _payFixConfirmedReason(month);
+  }
+  return '';
+}
+
+/* その月に直した全部を、直す前の数字へ1回の保存で戻す。日払いは直した後に日計表で入れ直していれば新しい方を残す。戻した件数、できなければ 0 */
+function closedPayFixRestore(monthKey) {
+  const plan = closedPayFixPlan(monthKey);
+  if (!plan || !plan.fixed.length || closedPayFixRestoreBlocked(plan.fixed)) return 0;
+  for (const dayKey of new Set(plan.fixed.map(item => item.dayKey))) {
+    const record = plan.store[dayKey];
+    const rows = record.frozen.castRows;
+    for (const saved of record.payFix.rows) {
+      const index = rows.findIndex(row => row.castName === saved.castName);
+      const next = _payFixCopy(saved);
+      if (_payFixNum(rows[index].nibarai) !== _payFixNum(saved.nibarai)) next.nibarai = rows[index].nibarai;
+      rows[index] = next;
+    }
+    record.frozen.castPayTotal = record.payFix.castPayTotal;
+    record.payFix = null;
+  }
+  return saveDailyClose(plan.store) ? plan.fixed.length : 0;
+}
+
+/* ---------- 窓 ---------- */
+let _closedPayFixMonth = '';
+
+/* 入口: 締めた過去の営業日で、控えがある日の日計表の見出し */
+function closedPayFixButtonHtml(src) {
+  const dayKey = String((src && src.dayKey) || '');
+  if (wageLockActive() || !_closedPayFixIsClosedPast(dayKey, loadDailyClose()[dayKey])) return '';
+  if (!loadBackups().some(item => item && item.dayKey === dayKey)) return '';
+  return '<button type="button" id="report-payroll-fix" onclick="closedPayFixOpen(\'' + escHtml(dayKey) + '\')">締めた給料を直す</button>';
+}
+
+function _payFixMonthLabel(month) { return Number(month.slice(4, 6)) + '月'; }
+function _payFixDateLabel(dayKey) {
+  const month = Number(dayKey.slice(4, 6));
+  const day = Number(dayKey.slice(6, 8));
+  return month + '/' + day + '（' + WEEKDAYS[new Date(Number(dayKey.slice(0, 4)), month - 1, day).getDay()] + '）';
+}
+function _payFixSigned(value) { return (value > 0 ? '+' : value < 0 ? '−' : '±') + _payYen(Math.abs(value)); }
+function _payFixSelectedText(count, diff) { return '選んだ' + count + '件　バックの差の合計 ' + _payFixSigned(diff); }
+
+function closedPayFixModalHtml(plan) {
+  const pair = (person, field) => {
+    const before = _payFixNum(person.before[field]);
+    const after = _payFixNum(person.after[field]);
+    return '<td class="pay-fix-num' + (before === after ? '' : ' is-changed') + '"><span>' + _payYen(before) + '</span> → <b>' + _payYen(after) + '</b></td>';
+  };
+  const label = _payFixMonthLabel(plan.month);
+  const table = plan.people.length
+    ? '<table class="pay-fix-table"><thead><tr><th scope="col"><label class="pay-fix-all"><input type="checkbox" id="payroll-fix-all" onchange="closedPayFixSelectAll(this.checked)"'
+      + (plan.people.every(person => person.blocked) ? ' disabled' : '') + '>全部選ぶ</label></th><th scope="col">日付</th><th scope="col">社交名</th><th scope="col">バック</th><th scope="col">日給</th><th scope="col">控除計</th><th scope="col">差引支給</th><th scope="col">バックの差</th></tr></thead><tbody>'
+      + plan.people.map(person => {
+        const name = escHtml(person.castName);
+        const attr = escAttr(name);
+        const diff = _payFixNum(person.after.backTotal) - _payFixNum(person.before.backTotal);
+        return '<tr data-day="' + person.dayKey + '" data-cast="' + attr + '"' + (person.blocked ? ' class="is-blocked"' : '') + '>'
+          + '<td class="pay-fix-check"><input type="checkbox" class="pay-fix-pick" data-day="' + person.dayKey + '" data-cast="' + attr + '" data-diff="' + diff + '" aria-label="' + _payFixDateLabel(person.dayKey) + ' ' + attr + 'を直す" onchange="closedPayFixCount()"' + (person.blocked ? ' disabled' : '') + '></td>'
+          + '<td class="pay-fix-date">' + _payFixDateLabel(person.dayKey) + '</td>'
+          + '<td class="pay-fix-name">' + name + (person.blocked ? '<small>' + escHtml(person.blocked) + '</small>' : '') + '</td>'
+          + pair(person, 'backTotal') + pair(person, 'dailyPay') + pair(person, 'deductionTotal') + pair(person, 'netPay')
+          + '<td class="pay-fix-diff">' + _payFixSigned(diff) + '</td></tr>';
+      }).join('') + '</tbody></table>'
+    : '<div class="pay-ds-empty">直す所はありません</div>';
+  const blockedRestore = plan.fixed.length ? closedPayFixRestoreBlocked(plan.fixed) : '';
+  const restore = plan.fixed.length
+    ? '<div class="pay-fix-restore"><button type="button" class="pay-dsp-back" onclick="closedPayFixRunRestore()"' + (blockedRestore ? ' disabled' : '') + '>' + label + 'を直す前に戻す</button>'
+      + '<small>' + escHtml(blockedRestore || ('直してある所: ' + plan.fixed.length + '件（' + _payFixDayCount(plan.fixed) + '日分）')) + '</small></div>' : '';
+  return '<div id="payroll-fix-overlay" class="pos-co-overlay" onclick="if(event.target===this)closedPayFixClose()">'
+    + '<div class="pos-co-panel pay-bd-panel pay-fix-panel" role="dialog" aria-modal="true" aria-labelledby="payroll-fix-title">'
+    + '<div class="pay-bd-head"><div><div id="payroll-fix-title" class="pay-bd-title">締めた給料を直す</div>'
+    + '<div class="pay-bd-date">時給とドリンクの単価は締めた時のまま、本指名・同伴・シャンパンなどのバックを今の計算に直します。選んだ所だけが変わります。<br>締めたあとに直した伝票や、本指名・同伴の単価を変えた分も、差として出ます。</div></div>'
+    + '<button type="button" class="pay-bd-close" onclick="closedPayFixClose()" aria-label="閉じる">×</button></div>'
+    + '<div class="pay-fix-month"><button type="button" class="pay-dsp-back" onclick="closedPayFixMove(-1)">◀ 前月</button>'
+    + '<b>' + Number(plan.month.slice(0, 4)) + '年' + label + '</b>'
+    + '<button type="button" class="pay-dsp-back" onclick="closedPayFixMove(1)"' + (plan.month >= getBizDayKey().slice(0, 6) ? ' disabled' : '') + '>翌月 ▶</button></div>'
+    + '<div class="pay-bd-body">' + table + '</div>'
+    + (plan.people.length ? '<div class="pay-fix-sum"><b id="payroll-fix-sum">' + _payFixSelectedText(0, 0) + '</b><small>差引支給は日払いを引く前の金額です。</small></div>' : '')
+    + '<div class="pay-fix-actions">' + restore
+    + '<button type="button" class="pay-dsp-back" onclick="closedPayFixClose()">閉じる</button>'
+    + (plan.people.length ? '<button type="button" id="payroll-fix-run" class="pay-ds-print" onclick="closedPayFixRunSelected()" disabled>選んだ0件を直す</button>' : '')
+    + '</div></div></div>';
+}
+
+/* dayKey の日を含む月の窓を開く */
+function closedPayFixOpen(dayKey) {
+  closedPayFixClose();
+  const plan = closedPayFixPlan(dayKey);
+  if (!plan) { showToast('締めた給料は直せません'); return false; }
+  _closedPayFixMonth = plan.month;
+  document.body.insertAdjacentHTML('beforeend', closedPayFixModalHtml(plan));
+  return true;
+}
+function closedPayFixClose() {
+  document.getElementById('payroll-fix-overlay')?.remove();
+}
+function closedPayFixMove(step) {
+  const date = new Date(Number(_closedPayFixMonth.slice(0, 4)), Number(_closedPayFixMonth.slice(4, 6)) - 1 + step, 1);
+  return closedPayFixOpen(date.getFullYear() + String(date.getMonth() + 1).padStart(2, '0'));
+}
+function _closedPayFixChecked() {
+  return Array.from(document.querySelectorAll('#payroll-fix-overlay input.pay-fix-pick:checked'));
+}
+function closedPayFixSelectAll(checked) {
+  document.querySelectorAll('#payroll-fix-overlay input.pay-fix-pick:not(:disabled)').forEach(input => { input.checked = checked; });
+  closedPayFixCount();
+}
+function closedPayFixCount() {
+  const button = document.getElementById('payroll-fix-run');
+  if (!button) return;
+  const picked = _closedPayFixChecked();
+  button.textContent = '選んだ' + picked.length + '件を直す';
+  button.disabled = !picked.length;
+  const sum = document.getElementById('payroll-fix-sum');
+  if (sum) sum.textContent = _payFixSelectedText(picked.length, picked.reduce((total, input) => total + _payFixNum(input.dataset.diff), 0));
+  const all = document.getElementById('payroll-fix-all');
+  if (all) all.checked = picked.length > 0 && picked.length === document.querySelectorAll('#payroll-fix-overlay input.pay-fix-pick:not(:disabled)').length;
+}
+function closedPayFixRunSelected() {
+  return closedPayFixRun(_closedPayFixMonth, _closedPayFixChecked().map(input => ({ dayKey: input.dataset.day, castName: input.dataset.cast })));
+}
+function closedPayFixRunRestore() { return closedPayFixRunRestoreFor(_closedPayFixMonth); }
+
+/* 保存できたら集計と窓を描き直す（窓には「直す前に戻す」が出る） */
+function _closedPayFixRedraw(month) {
+  renderReportPanel();
+  closedPayFixOpen(month);
+}
+
+async function closedPayFixRun(month, picks) {
+  const plan = closedPayFixPlan(month);
+  const targets = plan ? _payFixPicked(plan, picks) : [];
+  if (!targets.length) return false;
+  const message = _payFixMonthLabel(plan.month) + 'の' + targets.length + '件（' + _payFixDayCount(targets) + '日分）の締めた給料を直します。日次締め・キャスト管理・給与明細の金額が変わります。支払い済みの給料は、払った金額と合わなくなります。直しますか？';
+  if (!(await appConfirm(message, { danger: true }))) return false;
+  const done = closedPayFixApply(month, picks);
+  if (!done) { showToast('⚠ 保存できませんでした。締めた給料は直っていません'); return false; }
+  _closedPayFixRedraw(plan.month);
+  showToast(done + '件の締めた給料を直しました');
+  return true;
+}
+
+async function closedPayFixRunRestoreFor(month) {
+  const plan = closedPayFixPlan(month);
+  if (!plan || !plan.fixed.length) return false;
+  const message = _payFixMonthLabel(plan.month) + 'に直した' + plan.fixed.length + '件（' + _payFixDayCount(plan.fixed) + '日分）の締めた給料を、直す前の数字に戻します。日次締め・キャスト管理・給与明細の金額が変わります。戻しますか？';
+  if (!(await appConfirm(message, { danger: true }))) return false;
+  const done = closedPayFixRestore(month);
+  if (!done) { showToast('⚠ 保存できませんでした。締めた給料は戻っていません'); return false; }
+  _closedPayFixRedraw(plan.month);
+  showToast(done + '件の締めた給料を直す前に戻しました');
+  return true;
 }
 /* ================================================================
    BUSINESS ANALYTICS（経営分析）
